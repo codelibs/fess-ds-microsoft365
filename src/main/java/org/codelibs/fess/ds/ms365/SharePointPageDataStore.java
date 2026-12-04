@@ -375,12 +375,10 @@ public class SharePointPageDataStore extends Microsoft365DataStore {
             }
 
         } catch (final CrawlingAccessException e) {
-            logger.warn("Crawling Access Exception for page: {} (ID: {}) in site: {} - Data: {}", pageUrl, page.getId(),
-                    site.getDisplayName(), dataMap, e);
+            logger.warn("Crawling Access Exception for page: {} (ID: {}) in site: {}", pageUrl, page.getId(), site.getDisplayName(), e);
             handleCrawlingException(dataConfig, crawlerStatsHelper, statsKey, pageUrl, e);
         } catch (final Throwable t) {
-            logger.warn("Processing exception for page: {} (ID: {}) in site: {} - Data: {}", pageUrl, page.getId(), site.getDisplayName(),
-                    dataMap, t);
+            logger.warn("Processing exception for page: {} (ID: {}) in site: {}", pageUrl, page.getId(), site.getDisplayName(), t);
             handleCrawlingThrowable(dataConfig, crawlerStatsHelper, statsKey, pageUrl, t);
         } finally {
             crawlerStatsHelper.done(statsKey);

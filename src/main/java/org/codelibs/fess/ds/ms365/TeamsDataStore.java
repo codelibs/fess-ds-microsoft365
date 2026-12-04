@@ -1154,10 +1154,10 @@ public class TeamsDataStore extends Microsoft365DataStore {
                 logger.debug("Successfully indexed chat message: {} (ID: {})", message.getWebUrl(), message.getId());
             }
         } catch (final CrawlingAccessException e) {
-            logger.warn("Crawling Access Exception for message: {} (ID: {}) - Data: {}", message.getWebUrl(), message.getId(), dataMap, e);
+            logger.warn("Crawling Access Exception for message: {} (ID: {})", message.getWebUrl(), message.getId(), e);
             handleCrawlingException(dataConfig, crawlerStatsHelper, statsKey, message.getWebUrl(), e);
         } catch (final Throwable t) {
-            logger.warn("Processing exception for message: {} (ID: {}) - Data: {}", message.getWebUrl(), message.getId(), dataMap, t);
+            logger.warn("Processing exception for message: {} (ID: {})", message.getWebUrl(), message.getId(), t);
             handleCrawlingThrowable(dataConfig, crawlerStatsHelper, statsKey, message.getWebUrl(), t);
         } finally {
             crawlerStatsHelper.done(statsKey);
