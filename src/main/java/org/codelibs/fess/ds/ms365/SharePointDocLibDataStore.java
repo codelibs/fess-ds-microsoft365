@@ -373,12 +373,11 @@ public class SharePointDocLibDataStore extends Microsoft365DataStore {
                 logger.debug("Successfully indexed document library: {} (ID: {})", drive.getName(), drive.getId());
             }
         } catch (final CrawlingAccessException e) {
-            logger.warn("Crawling Access Exception for document library: {} (ID: {}, URL: {}) - Data: {}", drive.getName(), drive.getId(),
-                    docLibUrl, dataMap, e);
+            logger.warn("Crawling Access Exception for document library: {} (ID: {}, URL: {})", drive.getName(), drive.getId(), docLibUrl,
+                    e);
             handleCrawlingException(dataConfig, crawlerStatsHelper, statsKey, docLibUrl, e);
         } catch (final Throwable t) {
-            logger.warn("Processing exception for document library: {} (ID: {}, URL: {}) - Data: {}", drive.getName(), drive.getId(),
-                    docLibUrl, dataMap, t);
+            logger.warn("Processing exception for document library: {} (ID: {}, URL: {})", drive.getName(), drive.getId(), docLibUrl, t);
             handleCrawlingThrowable(dataConfig, crawlerStatsHelper, statsKey, docLibUrl, t);
         } finally {
             crawlerStatsHelper.done(statsKey);

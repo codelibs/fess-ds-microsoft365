@@ -485,12 +485,12 @@ public class OneNoteDataStore extends Microsoft365DataStore {
                 logger.debug("Successfully indexed notebook: {} (ID: {})", notebook.getDisplayName(), notebook.getId());
             }
         } catch (final CrawlingAccessException e) {
-            logger.warn("Crawling Access Exception for notebook: {} (ID: {}) - Data: {}", notebook.getDisplayName(), notebook.getId(),
-                    dataMap, e);
+            logger.warn("Crawling Access Exception for notebook: {} (ID: {}, URL: {})", notebook.getDisplayName(), notebook.getId(),
+                    failureUrlOf(url, notebook), e);
             handleCrawlingException(dataConfig, crawlerStatsHelper, statsKey, failureUrlOf(url, notebook), e);
         } catch (final Throwable t) {
-            logger.warn("Processing exception for notebook: {} (ID: {}) - Data: {}", notebook.getDisplayName(), notebook.getId(), dataMap,
-                    t);
+            logger.warn("Processing exception for notebook: {} (ID: {}, URL: {})", notebook.getDisplayName(), notebook.getId(),
+                    failureUrlOf(url, notebook), t);
             handleCrawlingThrowable(dataConfig, crawlerStatsHelper, statsKey, failureUrlOf(url, notebook), t);
         } finally {
             crawlerStatsHelper.done(statsKey);

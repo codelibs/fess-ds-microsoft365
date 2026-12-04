@@ -805,12 +805,12 @@ public class OneDriveDataStore extends Microsoft365DataStore {
             callback.store(localParams, dataMap);
             crawlerStatsHelper.record(statsKey, StatsAction.FINISHED);
         } catch (final CrawlingAccessException e) {
-            logger.warn("Crawling Access Exception at : {}", dataMap, e);
+            logger.warn("Crawling Access Exception at : {}", item.getWebUrl(), e);
             handleCrawlingException(dataConfig, crawlerStatsHelper, statsKey, item.getWebUrl(), e);
         } catch (final Throwable t) {
             // deliberately not the CrawlingAccessException arm's text: this was the only one of
             // the six data stores whose two arms could not be told apart in the crawler log.
-            logger.warn("Processing exception at : {}", dataMap, t);
+            logger.warn("Processing exception at : {}", item.getWebUrl(), t);
             handleCrawlingThrowable(dataConfig, crawlerStatsHelper, statsKey, item.getWebUrl(), t);
         } finally {
             crawlerStatsHelper.done(statsKey);

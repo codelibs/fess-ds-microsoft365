@@ -527,12 +527,11 @@ public class SharePointListDataStore extends Microsoft365DataStore {
             }
 
         } catch (final CrawlingAccessException e) {
-            logger.warn("Crawling Access Exception for list item: {} (ID: {}) in list: {} - Data: {}", itemUrl, item.getId(),
-                    list.getDisplayName(), dataMap, e);
+            logger.warn("Crawling Access Exception for list item: {} (ID: {}) in list: {}", itemUrl, item.getId(), list.getDisplayName(),
+                    e);
             handleCrawlingException(dataConfig, crawlerStatsHelper, statsKey, itemUrl, e);
         } catch (final Throwable t) {
-            logger.warn("Processing exception for list item: {} (ID: {}) in list: {} - Data: {}", itemUrl, item.getId(),
-                    list.getDisplayName(), dataMap, t);
+            logger.warn("Processing exception for list item: {} (ID: {}) in list: {}", itemUrl, item.getId(), list.getDisplayName(), t);
             handleCrawlingThrowable(dataConfig, crawlerStatsHelper, statsKey, itemUrl, t);
         } finally {
             crawlerStatsHelper.done(statsKey);
