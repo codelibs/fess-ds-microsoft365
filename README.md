@@ -258,7 +258,7 @@ number_of_threads=1
 ignore_error=false
 ```
 
-`oneNoteDataStore` is the exception: it cannot use these credentials, because Microsoft retired
+`OneNoteDataStore` is the exception: it cannot use these credentials, because Microsoft retired
 app-only tokens for the Microsoft Graph OneNote API on 2025-03-31. Its data config needs
 `username`/`password` instead - see
 [OneNote requires delegated authentication](#onenote-requires-delegated-authentication). Configure
@@ -529,7 +529,7 @@ role=page.roles
 | `tenant` | Azure AD tenant ID | `contoso.onmicrosoft.com` or GUID |
 | `client_id` | App registration client ID | `12345678-1234-1234-1234-123456789abc` |
 | `client_secret` | App registration client secret. Required unless `username`/`password` are set | `abcdefghijk...` |
-| `username` | User principal name of the account to sign in as. Set together with `password` to use delegated (app+user) authentication instead of app-only - **required by `oneNoteDataStore`**, see [OneNote requires delegated authentication](#onenote-requires-delegated-authentication) | `crawler@contoso.onmicrosoft.com` |
+| `username` | User principal name of the account to sign in as. Set together with `password` to use delegated (app+user) authentication instead of app-only - **required by `OneNoteDataStore`**, see [OneNote requires delegated authentication](#onenote-requires-delegated-authentication) | `crawler@contoso.onmicrosoft.com` |
 | `password` | Password for `username`. Set together with `username`; setting only one of the two is rejected | `********` |
 
 ### Common Crawling Parameters
@@ -564,12 +564,12 @@ that is visible from the table above:
 
 | DataStore | Matched against | Match mechanism |
 |-----------|------------------|------------------|
-| `oneDriveDataStore` | the generated drive-item URL (indexed as `file.url`) - **not** the raw Graph `webUrl` (`file.web_url`); the two usually agree, but diverge for `/_layouts/` paths, which `getUrl()` rewrites | Fess `UrlFilter` - full match (`Matcher.matches()`) |
-| `sharePointDocLibDataStore` | the document library's browser URL (indexed as `doclib.url`) - the drive's Graph `webUrl`, **not** the library's display name | Fess `UrlFilter` - full match (`Matcher.matches()`) |
-| `sharePointListDataStore` | the list item's title (`Title`/`LinkTitle`/`FileLeafRef`, whichever resolves first, then the description or address in the `URL` field of a Links list item) | `Matcher.matches()` - full match |
-| `sharePointPageDataStore` | the page's `webUrl` | `Matcher.find()` - **partial** match |
-| `oneNoteDataStore` | the notebook's display name | `Matcher.matches()` - full match |
-| `teamsDataStore` | not supported - both parameters are silently ignored | - |
+| `OneDriveDataStore` | the generated drive-item URL (indexed as `file.url`) - **not** the raw Graph `webUrl` (`file.web_url`); the two usually agree, but diverge for `/_layouts/` paths, which `getUrl()` rewrites | Fess `UrlFilter` - full match (`Matcher.matches()`) |
+| `SharePointDocLibDataStore` | the document library's browser URL (indexed as `doclib.url`) - the drive's Graph `webUrl`, **not** the library's display name | Fess `UrlFilter` - full match (`Matcher.matches()`) |
+| `SharePointListDataStore` | the list item's title (`Title`/`LinkTitle`/`FileLeafRef`, whichever resolves first, then the description or address in the `URL` field of a Links list item) | `Matcher.matches()` - full match |
+| `SharePointPageDataStore` | the page's `webUrl` | `Matcher.find()` - **partial** match |
+| `OneNoteDataStore` | the notebook's display name | `Matcher.matches()` - full match |
+| `TeamsDataStore` | not supported - both parameters are silently ignored | - |
 
 Practically: a OneDrive or SharePoint document library pattern must match the *entire* URL, a
 SharePoint List pattern must match the *entire* title, and a SharePoint Pages pattern only needs
@@ -579,12 +579,12 @@ behave the same way on another.
 A OneNote pattern must also match the *entire* notebook display name: `exclude_pattern=Test.*`
 removes a notebook called "Test Notebook" but keeps one called "Production Test Notes" - the name
 contains "Test", but does not *start* with it, so the full match fails and the notebook is kept.
-(A partial-match DataStore such as `sharePointPageDataStore` would drop it instead.)
+(A partial-match DataStore such as `SharePointPageDataStore` would drop it instead.)
 
 The filter is applied once per notebook, in the `getNotebooks` callback for each of the SITE,
 USER and GROUP scopes, before that notebook is handed off for processing. It therefore selects
 whole notebooks only: there is no way to admit a notebook but exclude one of its sections or
-pages, because `oneNoteDataStore` indexes one document per notebook and never inspects section or
+pages, because `OneNoteDataStore` indexes one document per notebook and never inspects section or
 page names to filter on. A notebook whose display name is missing, empty **or whitespace-only** is
 matched as the empty string, like any other name - the three are treated as one thing, so a pattern
 such as `.+` cannot admit one and reject another: with `include_pattern` set such a notebook is
@@ -592,7 +592,7 @@ excluded unless that pattern matches `""`, and with only `exclude_pattern` set i
 that pattern matches `""`. A name with any other character is matched verbatim, surrounding
 whitespace included.
 
-`sharePointListDataStore` answers the same question the other way: a list item with no title - its
+`SharePointListDataStore` answers the same question the other way: a list item with no title - its
 `Title`, `LinkTitle` and `FileLeafRef` all blank, and no `URL` field description or address - skips
 both patterns entirely and is crawled, even under an `include_pattern` that matches nothing about
 it. A pattern moved between the two DataStores therefore treats unnamed content differently. A
@@ -616,12 +616,12 @@ at either setting.
 
 | DataStore | What `ignore_error=true` tolerates |
 |-----------|------------------------------------|
-| `oneDriveDataStore` | a failure extracting one file's content (the document is still indexed, without contents) |
-| `sharePointDocLibDataStore` | a site whose document libraries cannot be listed while every site is crawled (`site_id` unset); the crawl moves on to the next site. Nothing else: a document library that fails to process is recorded as a failure URL and skipped at either setting, and with `site_id` set a failure to read that site or list its libraries aborts the crawl at either setting |
-| `sharePointListDataStore` | a site that fails to process while every site is crawled (`site_id` unset), a list that fails to process while a site's lists are enumerated (`list_id` unset), and a failure re-reading a list item's fields (the item is still indexed, with the fields already in hand). A list item that fails to process is recorded as a failure URL and skipped at either setting |
-| `sharePointPageDataStore` | effectively nothing: a page that fails to process is recorded as a failure URL and skipped, and a failure to list a site's pages is logged at `WARN` and skipped, at either setting. With `site_id` set, a failure to read that site aborts the crawl at either setting |
-| `oneNoteDataStore` | Microsoft Graph refusing the configured credentials (HTTP 401) while listing a site's, user's or group's notebooks. Every other listing failure - 403, 404, a server error - skips that one owner at either setting, logged at `WARN` (at `debug` for a user's 404, see "404 Visibility" below), because under delegated authentication "this owner is not visible to the signed-in account" is the normal case rather than a fault |
-| `teamsDataStore` | an unresolvable `team_id`, an unresolvable `channel_id`, a failure listing an explicitly configured team's channels, a failure fetching a channel's messages, and a failure processing a configured `chat_id` |
+| `OneDriveDataStore` | a failure extracting one file's content (the document is still indexed, without contents) |
+| `SharePointDocLibDataStore` | a site whose document libraries cannot be listed while every site is crawled (`site_id` unset); the crawl moves on to the next site. Nothing else: a document library that fails to process is recorded as a failure URL and skipped at either setting, and with `site_id` set a failure to read that site or list its libraries aborts the crawl at either setting |
+| `SharePointListDataStore` | a site that fails to process while every site is crawled (`site_id` unset), a list that fails to process while a site's lists are enumerated (`list_id` unset), and a failure re-reading a list item's fields (the item is still indexed, with the fields already in hand). A list item that fails to process is recorded as a failure URL and skipped at either setting |
+| `SharePointPageDataStore` | effectively nothing: a page that fails to process is recorded as a failure URL and skipped, and a failure to list a site's pages is logged at `WARN` and skipped, at either setting. With `site_id` set, a failure to read that site aborts the crawl at either setting |
+| `OneNoteDataStore` | Microsoft Graph refusing the configured credentials (HTTP 401) while listing a site's, user's or group's notebooks. Every other listing failure - 403, 404, a server error - skips that one owner at either setting, logged at `WARN` (at `debug` for a user's 404, see "404 Visibility" below), because under delegated authentication "this owner is not visible to the signed-in account" is the normal case rather than a fault |
+| `TeamsDataStore` | an unresolvable `team_id`, an unresolvable `channel_id`, a failure listing an explicitly configured team's channels, a failure fetching a channel's messages, and a failure processing a configured `chat_id` |
 
 `ignore_error` never widens a crawl. A `team_id` listed in `exclude_team_ids` that cannot be
 resolved still aborts the crawl even with `ignore_error=true`, so that a team you asked to exclude
@@ -983,7 +983,7 @@ See the [Teams script key table](#teams) above for the full list of `message.*` 
 | Parameter | Description | Default | Notes |
 |-----------|-------------|---------|-------|
 | `site_note_crawler` | Enable crawling of site notebooks | `true` | Crawls notebooks in every SharePoint site in the tenant, or in `site_id` alone when that is set |
-| `site_id` | Restrict site notebooks to one site | - | Site ID as `hostname,siteCollectionId,siteId`. Leave unset to enumerate every site, the same way `sharePointPageDataStore` reads this parameter. Under the delegated authentication OneNote requires, the sites listed are the ones the signed-in account can reach (`GET /sites?search=*`) |
+| `site_id` | Restrict site notebooks to one site | - | Site ID as `hostname,siteCollectionId,siteId`. Leave unset to enumerate every site, the same way `SharePointPageDataStore` reads this parameter. Under the delegated authentication OneNote requires, the sites listed are the ones the signed-in account can reach (`GET /sites?search=*`) |
 | `user_note_crawler` | Enable crawling of user notebooks | `true` | Crawls personal OneNote notebooks for licensed users |
 | `group_note_crawler` | Enable crawling of group notebooks | `true` | Crawls shared notebooks in Microsoft 365 groups |
 | `include_pattern` | Regex a notebook name must fully match to be crawled | - | Matched against the notebook's display name with `Matcher.matches()` (full match). A regex that does not compile aborts the crawl at its start |
@@ -1003,7 +1003,7 @@ parameters) the configuration actually sets.
 Microsoft retired app-only tokens for the Microsoft Graph OneNote API on **2025-03-31**. Every
 `/onenote/` request made with a client-credentials (app-only) token now comes back as HTTP 401
 carrying "this API will no longer support app-only tokens", whatever application permissions the
-app registration holds. No `Notes.Read.All` grant changes this. `oneNoteDataStore` therefore has to
+app registration holds. No `Notes.Read.All` grant changes this. `OneNoteDataStore` therefore has to
 sign in as a user; every other DataStore in this plugin is unaffected and keeps working app-only.
 
 Set `username` and `password` on the **OneNote data config only**:
@@ -1461,8 +1461,8 @@ Content is extracted from list items as follows:
   `driveItem`, `fields`, `permissions` and `versions`. The documented API is SharePoint REST
   (`_api/web/lists/.../AttachmentFiles`), which Microsoft requires a **certificate** credential to
   call app-only; this plugin authenticates with a client secret scoped to Microsoft Graph.
-- Files stored in a **document library** are indexed normally by `oneDriveDataStore` (individual
-  files) and `sharePointDocLibDataStore` (library metadata).
+- Files stored in a **document library** are indexed normally by `OneDriveDataStore` (individual
+  files) and `SharePointDocLibDataStore` (library metadata).
 
 **Title Filtering:**
 - **Include Pattern**: Regex-based filtering to include specific items by title
@@ -1470,7 +1470,7 @@ Content is extracted from list items as follows:
 - Both are compiled once at crawl start to validate them; a pattern that does not compile aborts
   the crawl there. The per-item check itself recompiles the pattern - there is no pattern cache
 - An item with no title (`Title`, `LinkTitle` and `FileLeafRef` all blank, and no `URL` field
-  description or address) bypasses both patterns and is crawled. This differs from `oneNoteDataStore`, which matches a nameless notebook as the empty
+  description or address) bypasses both patterns and is crawled. This differs from `OneNoteDataStore`, which matches a nameless notebook as the empty
   string
 
 **Use Cases:**
