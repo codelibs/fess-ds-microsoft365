@@ -367,8 +367,58 @@ documents indexed by an older version keep their old ACL until they are re-crawl
   now logged at `WARN` and means the site or group genuinely has no notebooks, not that the
   crawler is asking the wrong Graph path; a user's `404` stays at `debug` (see "404 Visibility"
   below).
+- An organization-scope sharing link on a OneDrive file now contributes a role, the group named
+  `EVERYONE_IN_TENANT`. Earlier releases read only permissions with a `grantedToV2` grantee on the
+  OneDrive path, so such a link added nothing. The role matches nobody unless you create a group of
+  that name and map it to a Fess role (see
+  [What ACL Each DataStore Can Produce](README.md#what-acl-each-datastore-can-produce)).
+- On OneDrive and SharePoint document libraries, the grantees in `grantedToIdentitiesV2` (links
+  shared with specific people) are read now. When a permission names a grantee and also has a link,
+  only the grantee's role is added. A document library whose root permission combines such grantees
+  with an organization-scope link therefore loses `EVERYONE_IN_TENANT` from its indexed document and
+  gains the grantees' roles.
 
 Re-crawl the OneDrive and SharePoint document library crawlers after upgrading to pick up the
 corrected ACLs, and re-crawl OneNoteDataStore (with `site_note_crawler` and/or
 `group_note_crawler` enabled) to index the site and group notebooks for the first time. There is
 no ACL correction to pick up for SharePoint lists or SharePoint pages.
+
+## Permission lookup failures now skip the document
+
+This applies to OneDriveDataStore and SharePointDocLibDataStore. At 15.8.0 a document whose
+permission lookup failed was still indexed, with whatever permissions had been collected. With the
+default `permission_failure_policy=skip` it is now not indexed, and is recorded in the failed URL
+list. Set `permission_failure_policy=index_without_acl` to keep the old behavior; see
+[Permission lookup failures](README.md#permission-lookup-failures) for what that costs.
+
+## Graph client: allowed tenants and host allowlist
+
+The credential used to accept tokens for any Azure AD tenant (`additionallyAllowedTenants("*")`,
+hard-coded). It now accepts tokens only for the configured `tenant` unless
+`additionally_allowed_tenants` says otherwise. Set `additionally_allowed_tenants=*` to restore the
+old behavior, or list specific tenant IDs separated by commas. No code path in this plugin was found
+that requests a token for a tenant other than the configured one, which is why the default was
+changed - "no path was found", not "no path exists". An installation that does something unusual
+with the underlying credential outside this plugin's own code could still depend on the old,
+unrestricted behavior.
+
+Separately, a deployment that configures `proxy_host`/`proxy_port` used to send the bearer token to
+any host named by a Graph response's `@odata.nextLink`, even one outside the six Microsoft Graph
+national-cloud hosts. A deployment without a proxy was never affected. The proxied path now has the
+same six-host restriction.
+
+## Crawl-completion ERROR messages
+
+Every data store now reports two conditions at `ERROR` that were not reported before. In Fess,
+`ERROR` from `org.codelibs` is wired to notifications, so a crawl configuration that looked clean
+can start producing notifications. The failures were already happening; only the reporting is new.
+
+- Earlier releases waited a fixed 60 seconds for crawling tasks, then cancelled the unfinished ones
+  without saying so, and the crawl reported success. The wait is now configurable with
+  `executor_shutdown_timeout` (default 60), and its expiry is logged.
+- A task that ended by throwing either vanished with no log line or, when the pool's queue was
+  already full, ran on the submitting thread and propagated out of the crawl, aborting it. Which of
+  the two happened depended on queue timing. Such tasks are now counted and reported, and do not
+  abort the crawl.
+
+See [What the two crawl-completion `ERROR` messages mean](README.md#what-the-two-crawl-completion-error-messages-mean).
