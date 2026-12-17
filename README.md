@@ -1,64 +1,64 @@
 # Microsoft365 Data Store for Fess
 
 [![Java CI with Maven](https://github.com/codelibs/fess-ds-microsoft365/actions/workflows/maven.yml/badge.svg)](https://github.com/codelibs/fess-ds-microsoft365/actions/workflows/maven.yml)
-[![Maven Central](https://img.shields.io/maven-central/v/org.codelibs.fess/fess-ds-microsoft365.svg?label=Maven%20Central)](https://search.maven.org/search?q=g:%22org.codelibs.fess%22%20AND%20a:%22fess-ds-microsoft365%22)
+[![Maven Repository](https://img.shields.io/badge/Maven-maven.codelibs.org-blue)](https://maven.codelibs.org/release/org/codelibs/fess/fess-ds-microsoft365/)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
 
-A powerful Fess Data Store plugin that enables enterprise search across Microsoft 365 services including OneDrive, OneNote, Teams, SharePoint Document Libraries, SharePoint Lists, and SharePoint Pages via Microsoft Graph API v6.
+A Fess data store plugin that indexes Microsoft 365 content - OneDrive, OneNote, Teams, SharePoint Document Libraries, SharePoint Lists and SharePoint Pages - through the Microsoft Graph API.
 
 > **Upgrading from an earlier version?** See [UPGRADING.md](UPGRADING.md).
 
 ## Overview
 
-This plugin extends [Fess](https://fess.codelibs.org/) enterprise search capabilities to comprehensively index Microsoft 365 content, providing unified search across your organization's cloud documents, conversations, and data with role-based access control integration.
+This plugin extends [Fess](https://fess.codelibs.org/) to index Microsoft 365 content, so that cloud documents, conversations and list data can be searched in one place. Documents are indexed with Fess roles; where those roles come from differs by data store - see [What ACL Each DataStore Can Produce](#what-acl-each-datastore-can-produce).
 
-## ✨ Key Features
+## Key Features
 
-### 📁 **Comprehensive Content Crawling**
-- **OneDrive**: User drives, group drives, shared documents, and specific drives with metadata extraction
-- **OneNote**: Complete notebooks with aggregated content from all sections and pages, supporting site, user, and group notebooks
-- **Teams**: Channels, messages, chats with conversation context
-- **SharePoint Document Libraries**: Document library metadata indexing (libraries crawled as searchable entities, not individual files)
-- **SharePoint Lists**: Custom lists and list items with dynamic field mapping
-- **SharePoint Pages**: Site pages and news articles with full content extraction
+### Content Crawling
+- **OneDrive**: User drives, group drives, SharePoint document libraries and a specific drive by ID, with file metadata
+- **OneNote**: Site, user and group notebooks, one document per notebook, with the content of its sections and pages
+- **Teams**: Channel messages and replies, and a specified chat
+- **SharePoint Document Libraries**: Document library metadata (each library is one document; its files are not indexed by this data store)
+- **SharePoint Lists**: List items, with every field Graph returns available to scripts
+- **SharePoint Pages**: Site pages and news posts, with the text of their web parts
 
-### 🔐 **Enterprise-Grade Security**
-- **Role-based Access Control**: Seamless integration with Fess security model
-- **Azure AD Authentication**: Client credentials flow with automatic token refresh
-- **Permission Mapping**: Where Microsoft Graph exposes an ACL - OneDrive and SharePoint document library items, and Teams channel/chat membership - it is mapped onto Fess roles. SharePoint lists, SharePoint pages and OneNote site notebooks get `default_permissions` and the data config's Permissions field only; see [What ACL Each DataStore Can Produce](#what-acl-each-datastore-can-produce)
+### Security
+- **Role-based Access Control**: Documents are indexed with Fess roles
+- **Azure AD Authentication**: Client credentials (app-only), or a username and password for delegated access, which OneNote requires
+- **Permission Mapping**: Where Microsoft Graph exposes an ACL - OneDrive files, document libraries, and Teams channel/chat membership - it is mapped onto Fess roles. SharePoint lists, SharePoint pages and OneNote site notebooks get `default_permissions` and the data config's Permissions field only; see [What ACL Each DataStore Can Produce](#what-acl-each-datastore-can-produce)
 - **Sensitivity Labels**: OneDriveDataStore can read each file's Microsoft Purview sensitivity labels, index them, and skip, index without content, or narrow the ACL of files by label; see [Sensitivity labels](#sensitivity-labels)
 
-### ⚡ **Performance & Reliability**
-- **Microsoft Graph SDK v6**: Latest API with efficient pagination and caching
-- **Multi-threaded Processing**: Configurable thread pools for optimal performance
-- **Smart Caching**: User type, group ID, UPN and group name caching to reduce API calls, bounded by `cache_size`
-- **Robust Error Handling**: Comprehensive error tracking with configurable failure recovery
-- **Content Filtering**: Advanced include/exclude patterns with system content filtering
+### Performance and Reliability
+- **Microsoft Graph SDK for Java v6**: Paged results are followed through `@odata.nextLink`
+- **Multi-threaded Processing**: Thread pool size set by `number_of_threads` (default `1`)
+- **Caching**: User type, group ID, UPN and group name lookups are cached, bounded by `cache_size`
+- **Error Handling**: A document that fails is recorded in Fess's failure URL list; `ignore_error` and `permission_failure_policy` control what else is tolerated
+- **Content Filtering**: `include_pattern` / `exclude_pattern` (all data stores except Teams), and settings that skip system libraries, lists and pages
 
-### 🛠 **Developer-Friendly**
-- **Maven Integration**: Clean build process with dependency shading
+### Build and Test
+- **Maven Build**: The Microsoft Graph, Azure and HTTP client libraries are shaded into the plugin jar
 - **Tested against mock Graph responses**: UTFlute plus an OkHttp MockWebServer harness, so Graph paths, paging and retry behaviour are exercised without a live tenant
-- **Configurable Field Mapping**: Customizable data extraction scripts for each service
+- **Configurable Field Mapping**: Scripts define which values of each service fill which index fields
 
-## 🚀 Quick Start
+## Quick Start
 
 ### Prerequisites
 
-- **Java**: 21 or higher
-- **Fess**: 15.2.0 or higher
+- **Java**: 21
+- **Fess**: the same major.minor version as the plugin release (for example, plugin 15.10.x for Fess 15.10)
 - **Azure AD**: App registration with Microsoft Graph API permissions
 
 ### Installation
 
 #### Option 1: Download Pre-built JAR
-1. Download the latest `fess-ds-microsoft365-X.X.X.jar` from [Maven Central](https://repo1.maven.org/maven2/org/codelibs/fess/fess-ds-microsoft365/)
+1. Download `fess-ds-microsoft365-X.X.X.jar`, choosing the version that matches your Fess version, from [maven.codelibs.org](https://maven.codelibs.org/release/org/codelibs/fess/fess-ds-microsoft365/)
 2. Copy the JAR file to your Fess installation:
    ```bash
    # For standard installation
-   cp fess-ds-microsoft365-X.X.X.jar $FESS_HOME/app/WEB-INF/lib/
+   cp fess-ds-microsoft365-X.X.X.jar $FESS_HOME/app/WEB-INF/plugin/
    
    # For system-wide installation
-   sudo cp fess-ds-microsoft365-X.X.X.jar /usr/share/fess/app/WEB-INF/lib/
+   sudo cp fess-ds-microsoft365-X.X.X.jar /usr/share/fess/app/WEB-INF/plugin/
    ```
 3. Restart Fess service
 
@@ -71,8 +71,9 @@ cd fess-ds-microsoft365
 # Build the plugin
 mvn clean package
 
-# Copy to Fess installation
-cp target/fess-ds-microsoft365-*.jar $FESS_HOME/app/WEB-INF/lib/
+# Copy to Fess installation. X.X.X is the version in pom.xml, for example 15.11.0-SNAPSHOT.
+# Copy only this jar: target/ also holds -sources and -javadoc jars.
+cp target/fess-ds-microsoft365-X.X.X.jar $FESS_HOME/app/WEB-INF/plugin/
 ```
 
 ### Azure App Registration Setup
@@ -141,11 +142,12 @@ nothing.
   rules can match them - see
   [Sensitivity labels](#sensitivity-labels).
 
-**Subsites:** `GET /sites/{site-id}/sites` recursion is used by OneDriveDataStore (in
-shared-documents mode), SharePointDocLibDataStore, SharePointListDataStore, and
-SharePointPageDataStore to discover every child site under a parent site. Each subsite it returns
-is treated as an ordinary site - itself enumerated for content, and itself capable of having
-further subsites - under the same `Sites.Read.All` (or `Sites.Selected`) grant.
+**Subsites:** when a DataStore enumerates every site, it also follows `GET /sites/{site-id}/sites`
+recursively to discover every child site under a parent site. This applies to OneDriveDataStore (in
+shared-documents mode), OneNoteDataStore (site notebooks), SharePointDocLibDataStore,
+SharePointListDataStore, and SharePointPageDataStore. Each subsite is treated as an ordinary site -
+itself enumerated for content, and itself capable of having further subsites - under the same
+`Sites.Read.All` grant. With `site_id` set, only that one site is read, not its subsites.
 
 #### Using Sites.Selected Permission
 
@@ -176,7 +178,7 @@ permissions it took to crawl it:
 
 | DataStore | Roles on each document |
 |-----------|------------------------|
-| OneDriveDataStore | `GET /drives/.../permissions` (per-user/per-group grantees and organization-scope sharing links) plus `default_permissions` |
+| OneDriveDataStore | `GET /drives/.../permissions` (per-user/per-group grantees and organization-scope sharing links), the owner's role for files reached through a user or group drive, plus `default_permissions` |
 | SharePointDocLibDataStore | `GET /drives/.../permissions` (per-user/per-group grantees and organization-scope sharing links) plus `default_permissions` |
 | SharePointListDataStore | `default_permissions` only |
 | SharePointPageDataStore | `default_permissions` only |
@@ -185,11 +187,9 @@ permissions it took to crawl it:
 
 **Every row above also carries the data config's own Permissions field**, on top of what the row
 names. That is the field on the Fess data config itself, which is a separate setting from the
-`default_permissions` crawl parameter; both end up in the same role list, de-duplicated. This is
-worth stating for all six rows because it was not true of all six until this release:
-TeamsDataStore and OneNoteDataStore silently discarded it, and both apply it now - see
-[Teams and OneNote: all-teams crawl and the Permissions field](UPGRADING.md#teams-and-onenote-all-teams-crawl-and-the-permissions-field)
-before re-crawling a Teams **or OneNote** config.
+`default_permissions` crawl parameter; both end up in the same role list, de-duplicated.
+
+> **Upgrading from 15.8.x?** The Permissions field now reaches Teams and OneNote ACLs; review it before re-crawling, see [UPGRADING.md](UPGRADING.md#teams-and-onenote-all-teams-crawl-and-the-permissions-field).
 
 Microsoft Graph exposes no app-only way to read SharePoint's own user and group role assignments
 for a site, list, list item or page. Microsoft's own Azure AI Search SharePoint ACL indexer
@@ -205,29 +205,22 @@ As always: if `default_permissions` is left unset on SharePointListDataStore,
 SharePointPageDataStore, or OneNoteDataStore's site notebooks, those documents carry no role at
 all and are searchable by nobody, and nothing in the logs flags it - only this note does.
 
-**Organization-shared OneDrive files:** a document whose only Graph permission is an
-organization-scope sharing link (`link.scope == "organization"`, i.e. "Anyone in your organization
-with the link") previously carried no roles at all on the OneDrive path, so it was findable by
-nobody. It now carries a single role, the group named `EVERYONE_IN_TENANT`, which also matches
-nobody unless the operator creates an actual group named `EVERYONE_IN_TENANT` and maps it to a
-Fess role. This is not a loss of visibility (those files were already unfindable), but it is the
-only way organization-shared OneDrive files become searchable, and the sentinel group name appears
-nowhere else in this document.
+**Organization-shared files:** an organization-scope sharing link (`link.scope == "organization"`,
+i.e. "Anyone in your organization with the link") on a OneDrive file or a document library root
+contributes a single role, the group named `EVERYONE_IN_TENANT`. That role matches nobody unless
+the operator creates an actual group named `EVERYONE_IN_TENANT` and maps it to a Fess role. Without
+such a group, the link grants no one access, and the document is found only through its other
+roles.
 
 **Precedence between a named grantee and a link's scope:** when one permission carries both a
 named grantee (`grantedToV2`, or an entry in `grantedToIdentitiesV2`) and a `link`, only the
 grantee's role is added; the permission does not also widen the ACL to the link's scope. This is
 deliberate and fail-closed - a permission that already names who it is for should not also be
-read as "anyone in the organization" - but it narrows one ACL shape SharePointDocLibDataStore
-already produced before this branch. Its root-drive permission lookup has always run through this
-same code, and the previous version of that code ignored `grantedToIdentitiesV2` entirely, so a root
-permission shaped like `{link: {scope: "organization"}, grantedToIdentitiesV2: [user A]}` used to
-contribute `EVERYONE_IN_TENANT` in addition to A's role. Now it contributes only A's role.
+read as "anyone in the organization". For example, a permission shaped like
+`{link: {scope: "organization"}, grantedToIdentitiesV2: [user A]}` contributes only A's role.
 SharePointDocLibDataStore indexes one document per document library (library metadata, not its
 individual files - see the Data Store Types table below), and computes that document's entire ACL
-once, from the drive's root permissions. So after upgrading, a document library whose root
-permission names grantees alongside an organization-scope link loses `EVERYONE_IN_TENANT` from
-that library's indexed document.
+once, from the drive's root permissions.
 
 #### Minimum Permissions Examples
 
@@ -235,6 +228,8 @@ that library's indexed document.
 ```
 Files.Read.All, User.Read.All, Group.Read.All
 ```
+Requires `shared_documents_drive_crawler=false` (default is `true`) to stay within this permission
+set - see conditional note (*1) above.
 
 **SharePoint Lists (specific site):**
 ```
@@ -270,25 +265,25 @@ app-only tokens for the Microsoft Graph OneNote API on 2025-03-31. Its data conf
 that on the OneNote data config alone; leaving the other data configs on `client_secret` keeps
 their crawls tenant-wide.
 
-## 📊 Data Store Types
+## Data Store Types
 
-The plugin provides six specialized data store types, each optimized for different Microsoft 365 services:
+The plugin provides six data stores, selected by handler name:
 
-| Data Store | Service | Content Types | Use Cases |
+| Handler Name | Service | Content Types | Use Cases |
 |------------|---------|---------------|----------|
-| `oneDriveDataStore` | OneDrive | Files, Folders, Metadata | Document search, file discovery |
-| `oneNoteDataStore` | OneNote | Notebooks (with sections & pages content) | Knowledge base search, note finding, documentation search |
-| `teamsDataStore` | Teams | Channels, Messages, Chats | Conversation search, team communication |
-| `sharePointDocLibDataStore` | SharePoint | Document Libraries (metadata only) | Document library discovery and metadata search |
-| `sharePointListDataStore` | SharePoint | Lists, List Items, Custom Fields | Structured data search, business process content |
-| `sharePointPageDataStore` | SharePoint | Modern Site Pages and News Posts (classic wiki pages are not indexed) | Web content search, intranet portal search |
+| `OneDriveDataStore` | OneDrive | Files, Folders, Metadata | Document search, file discovery |
+| `OneNoteDataStore` | OneNote | Notebooks (with sections & pages content) | Knowledge base search, note finding, documentation search |
+| `TeamsDataStore` | Teams | Channels, Messages, Chats | Conversation search, team communication |
+| `SharePointDocLibDataStore` | SharePoint | Document Libraries (metadata only) | Document library discovery and metadata search |
+| `SharePointListDataStore` | SharePoint | Lists, List Items, Custom Fields | Structured data search, business process content |
+| `SharePointPageDataStore` | SharePoint | Modern Site Pages and News Posts (classic wiki pages are not indexed) | Web content search, intranet portal search |
 
 ### Configuration in Fess Admin UI
 
-1. Navigate to **System > Data Store**
+1. Navigate to **Crawler > Data Store**
 2. Click **Create New**
-3. Select the desired data store type from the dropdown
-4. Configure authentication and crawling parameters
+3. Select the data store in the **Handler Name** dropdown
+4. Enter the authentication and crawling parameters in **Parameter**, and the field mappings in **Script**
 5. Save and start crawling
 
 ### Scripts
@@ -360,7 +355,7 @@ size=notebook.size
 | Key | Value |
 | --- | --- |
 | notebook.name | The name of the notebook. |
-| notebook.contents | The extracted text contents from all sections and pages within the notebook. |
+| notebook.contents | The text extracted from the notebook's sections and their pages. The plugin does not request section groups. |
 | notebook.size | The size of the notebook content in characters. |
 | notebook.created | The time at which the notebook was created. |
 | notebook.last_modified | The last time the notebook was modified by anyone. |
@@ -428,9 +423,9 @@ role=doclib.roles
 | doclib.id | The unique identifier of the document library (Drive ID). |
 | doclib.name | The name of the document library. |
 | doclib.description | The description of the document library. |
-| doclib.content | Rich content combining document library name, description, and site name for enhanced search. |
-| doclib.web_url | The Microsoft Graph API web URL for the document library. |
-| doclib.url | The URL that opens the document library in a browser. This is the same value as `doclib.web_url`; it differs only when Graph returns no `webUrl`, in which case a URL is composed from the site URL and the library name. The default script maps `url` to this key. |
+| doclib.content | The document library name, description and site name joined into one string. |
+| doclib.web_url | The `webUrl` Microsoft Graph returns for the document library, unmodified. |
+| doclib.url | The URL that opens the document library in a browser. This is the same value as `doclib.web_url`; it differs only when Graph returns no `webUrl`, in which case a URL is composed from the site URL and the library name. The script example above maps `url` to this key. |
 | doclib.created | The time at which the document library was created. |
 | doclib.modified | The last time the document library was modified. |
 | doclib.type | The type of the drive (e.g., "documentLibrary"). |
@@ -454,7 +449,7 @@ role=item.roles
 | Key | Value |
 | --- | --- |
 | item.title | The title of the list item (extracted from Title, LinkTitle, or FileLeafRef fields). A Links list item has none of them and takes the description of its URL field instead, or the address itself when the description is blank. |
-| item.content | The text contents of the list item (the first of the Body, Description, Comments, or Notes fields that has a value). An item with none of them - a survey response, or an item whose text is in columns the list owner added - takes the text values of the list's columns that Graph reports as neither read-only nor hidden instead, one per line; `Title`, `ContentType`, `FileLeafRef` and date and time columns are left out. A rich text value, such as an Announcements list's `Body`, is indexed as its text with the HTML markup stripped. |
+| item.content | The text contents of the list item (the first of the Body, Description, Comments, or Notes fields that has a value). An item with none of them - a survey response, or an item whose text is in columns the list owner added - takes the text values of the list's columns that Graph reports as neither read-only nor hidden instead, one per line; `Title`, `ContentType`, `FileLeafRef`, `FileType`, `ImageSize`, `PreviewOnForm` and date and time columns are left out. A rich text value, such as an Announcements list's `Body`, is indexed as its text with the HTML markup stripped. |
 | item.id | The unique identifier of the list item |
 | item.created | The time at which the list item was created. |
 | item.modified | The last time the list item was modified. |
@@ -525,7 +520,7 @@ role=page.roles
 
 > **Upgrading from 15.8.x?** Page types and web-part text change for pages already in the index; see [UPGRADING.md](UPGRADING.md#sharepoint-pages-home-pages-are-now-typed-page) and [UPGRADING.md](UPGRADING.md#sharepoint-pages-standard-web-part-text).
 
-## ⚙️ Configuration Reference
+## Configuration Reference
 
 ### Authentication Parameters (Required)
 
@@ -600,9 +595,8 @@ whitespace included.
 `sharePointListDataStore` answers the same question the other way: a list item with no title - its
 `Title`, `LinkTitle` and `FileLeafRef` all blank, and no `URL` field description or address - skips
 both patterns entirely and is crawled, even under an `include_pattern` that matches nothing about
-it. Neither behaviour changed in this release; they are noted here because a pattern moved between
-the two DataStores will treat unnamed content differently. What did change is that a Links list
-item is no longer unnamed: its title is now the description or address in its `URL` field.
+it. A pattern moved between the two DataStores therefore treats unnamed content differently. A
+Links list item is not unnamed: its title is the description or address in its `URL` field.
 
 **A pattern that is not a valid regular expression aborts the crawl at its start.** Both
 parameters are compiled once, before the first Microsoft Graph call, and a `PatternSyntaxException`
@@ -624,8 +618,8 @@ at either setting.
 |-----------|------------------------------------|
 | `oneDriveDataStore` | a failure extracting one file's content (the document is still indexed, without contents) |
 | `sharePointDocLibDataStore` | a site whose document libraries cannot be listed while every site is crawled (`site_id` unset); the crawl moves on to the next site. Nothing else: a document library that fails to process is recorded as a failure URL and skipped at either setting, and with `site_id` set a failure to read that site or list its libraries aborts the crawl at either setting |
-| `sharePointListDataStore` | a site that fails to process, a list that fails to process, a list item that fails to process, and a failure re-reading a list item's fields (the item is still indexed, with the fields already in hand) |
-| `sharePointPageDataStore` | a site that fails to process and a page that fails to process |
+| `sharePointListDataStore` | a site that fails to process while every site is crawled (`site_id` unset), a list that fails to process while a site's lists are enumerated (`list_id` unset), and a failure re-reading a list item's fields (the item is still indexed, with the fields already in hand). A list item that fails to process is recorded as a failure URL and skipped at either setting |
+| `sharePointPageDataStore` | effectively nothing: a page that fails to process is recorded as a failure URL and skipped, and a failure to list a site's pages is logged at `WARN` and skipped, at either setting. With `site_id` set, a failure to read that site aborts the crawl at either setting |
 | `oneNoteDataStore` | Microsoft Graph refusing the configured credentials (HTTP 401) while listing a site's, user's or group's notebooks. Every other listing failure - 403, 404, a server error - skips that one owner at either setting, logged at `WARN` (at `debug` for a user's 404, see "404 Visibility" below), because under delegated authentication "this owner is not visible to the signed-in account" is the normal case rather than a fault |
 | `teamsDataStore` | an unresolvable `team_id`, an unresolvable `channel_id`, a failure listing an explicitly configured team's channels, a failure fetching a channel's messages, and a failure processing a configured `chat_id` |
 
@@ -694,7 +688,7 @@ name with no password (or the reverse) is silently ignored and the proxy is used
 Graph requests authenticate to the proxy with HTTP Basic via a `Proxy-Authorization` header.
 
 See [`additionally_allowed_tenants` and the Graph host allowlist](#additionally_allowed_tenants-and-the-graph-host-allowlist)
-below for a bearer-token leak that used to affect proxied deployments specifically.
+below for which hosts receive the bearer token.
 
 #### Permission lookup failures
 
@@ -715,9 +709,9 @@ parameter governs either, so this parameter has no effect for it too - but not b
 TeamsDataStore has no permission-fetch failure path of its own. It makes a separate Graph call per
 **channel** (listing the channel's members, to resolve its messages' roles), issued lazily on the
 first message of that channel that needs it and reused for every later message and reply in it.
-A failure there is not governed by `permission_failure_policy` at all: it propagates out of the
-per-channel handler as a `DataStoreException`, which aborts the rest of that channel's messages
-rather than skipping just the one message.
+A failure there is not governed by `permission_failure_policy` at all: it ends the processing of
+that channel, skipping the rest of its messages rather than just the one message (see
+[`ignore_error` scope differs by DataStore](#ignore_error-scope-differs-by-datastore)).
 
 `permission_failure_policy` controls what happens when the permissions call fails for the
 DataStores and paths it covers - OneDriveDataStore and SharePointDocLibDataStore - and takes one of
@@ -726,7 +720,7 @@ two values:
 | Value | Behavior |
 |-------|----------|
 | `skip` (default) | The document is not indexed. The failure is recorded in the failed URL list and logged at `WARN`, so it is visible after the crawl. |
-| `index_without_acl` | The document is indexed with whatever permissions were collected before the failure, possibly none. This was the only behavior before this parameter existed. |
+| `index_without_acl` | The document is indexed with whatever permissions were collected before the failure, possibly none. |
 
 An unrecognized value is logged at `WARN` and treated as `skip`. There is no value that aborts
 the crawl: a permission lookup always runs inside a per-item handler that already catches every
@@ -742,12 +736,12 @@ surfacing a document without its full ACL is preferable to not surfacing it at a
 
 `ignore_error` and `permission_failure_policy` cover different failures. `ignore_error` governs
 failures while enumerating and processing containers and their contents - sites, drives, lists,
-list items, pages, and (since Teams started honouring the parameter) teams and channels; see
+list items, pages, teams and channels; see
 [`ignore_error` scope differs by DataStore](#ignore_error-scope-differs-by-datastore) above for the
 exact set per DataStore. It has no effect on permission lookups for an individual document. Those
 are governed solely by `permission_failure_policy`.
 
-> **Upgrading from 15.8.x?** Documents indexed by an older version keep their old ACL until re-crawled; see [UPGRADING.md](UPGRADING.md#onedrive-sharepoint-document-libraries-and-onenote-acl-correction).
+> **Upgrading from 15.8.x?** Documents indexed by an older version keep their old ACL until re-crawled, and a failed permission lookup now skips the document by default; see [UPGRADING.md](UPGRADING.md#onedrive-sharepoint-document-libraries-and-onenote-acl-correction) and [UPGRADING.md](UPGRADING.md#permission-lookup-failures-now-skip-the-document).
 
 > **Upgrading from 15.8.x?** Several crawl filters now select different lists, libraries and drives, which a re-crawl applies; see [UPGRADING.md](UPGRADING.md#sharepoint-lists-sharepoint-document-libraries-and-onedrive-crawl-filter-fixes).
 
@@ -766,7 +760,7 @@ unlimited). `0`, or leaving one of these parameters unset, keeps that 100-second
 Setting one above `2147483` seconds - the largest whole-second value OkHttp's client builder
 accepts - logs a `WARN` and uses `2147483` instead of failing. A non-numeric value also falls back
 to the 100-second default, with a `WARN` logged. A negative value is treated the same as `0` (the
-100-second default is kept), and now also logs a `WARN` naming the parameter and the value, so an
+100-second default is kept), and also logs a `WARN` naming the parameter and the value, so an
 `access_timeout=-1` meant as "no timeout" is not silently ignored.
 
 `max_retry_count` (default `3`, maximum `10`) and `retry_interval` (default `3` seconds, maximum
@@ -779,37 +773,28 @@ the delay between them.
 
 #### `additionally_allowed_tenants` and the Graph host allowlist
 
-The credential backing this client used to accept tokens for any Azure AD tenant
-(`additionallyAllowedTenants("*")`, hard-coded). It now accepts tokens only for the configured
-`tenant` unless `additionally_allowed_tenants` says otherwise. Set
-`additionally_allowed_tenants=*` to restore the old behavior, or list specific tenant IDs
-separated by commas (surrounding whitespace and empty entries are ignored) to allow just those.
-No code path in this plugin was found that requests a token for a tenant other than the
-configured one, which is why the default was changed - "no path was found", not "no path exists".
-An installation that does something unusual with the underlying credential outside this plugin's
-own code could still depend on the old, unrestricted behavior.
+The credential backing this client accepts tokens only for the configured `tenant` unless
+`additionally_allowed_tenants` says otherwise. Set `additionally_allowed_tenants=*` to allow any
+tenant, or list specific tenant IDs separated by commas (surrounding whitespace and empty entries
+are ignored) to allow just those.
 
-Separately, a deployment that configures `proxy_host`/`proxy_port` used to send the bearer token
-to any host named by a Graph response's `@odata.nextLink`, even one outside the six Microsoft
-Graph national-cloud hosts. A deployment without a proxy was never affected - it already carried
-that same six-host restriction. The proxied path now gets it too: a `@odata.nextLink` naming a
-host outside that list is still followed, but without the `Authorization` header, rather than
-leaking the tenant's app-only token to it.
+The bearer token is sent only to the six Microsoft Graph national-cloud hosts, with or without a
+proxy. A Graph response's `@odata.nextLink` naming a host outside that list is still followed, but
+without the `Authorization` header.
+
+> **Upgrading from 15.8.x?** The allowed tenants default and the proxied host check changed; see [UPGRADING.md](UPGRADING.md#graph-client-allowed-tenants-and-host-allowlist).
 
 #### What the two crawl-completion `ERROR` messages mean
 
-Every DataStore in this plugin now shuts down its crawling thread pool through one shared helper,
-which can log two new kinds of `ERROR` on a code path that previously said nothing at all. In this
-project, `ERROR` from `org.codelibs` is wired to notifications, so upgrading can mean a crawl
-configuration that looked clean starts producing notifications - the failures documented below
-were already happening; only the reporting is new. Both are bounded at one line per crawl.
+Every DataStore in this plugin shuts down its crawling thread pool through one shared helper,
+which can log two kinds of `ERROR`. In Fess, `ERROR` from `org.codelibs` is wired to
+notifications. Both are bounded at one line per crawl.
 
 - `<name>: N crawling task(s) were still running and M had not started after T seconds. They are
   about to be cancelled, and the documents they would have produced are missing from this crawl.
   Raise executor_shutdown_timeout for a large tenant.` - the wait configured by
   `executor_shutdown_timeout` expired while tasks were still queued or in flight; those tasks are
-  cancelled and their documents never get produced. Before this release, the same expiry cancelled
-  those tasks just as silently, and the crawl reported success anyway. Raising
+  cancelled and their documents never get produced. Raising
   `executor_shutdown_timeout` is the direct fix; `number_of_threads` is the other lever, but note
   that it is capped (see below), and the effective value sets both the pool size and the queue
   capacity - so at most `2 x` the *effective* thread count can be running or queued when the wait
@@ -817,19 +802,17 @@ were already happening; only the reporting is new. Both are bounded at one line 
 - `<name>: N crawling task(s) failed; their documents are missing from this crawl. See the warnings
   above.` - a count of tasks that ended by throwing, logged once per crawl. Each individual failure
   it counts is logged separately at `WARN`, as `<name>: a crawling task failed.`, one line per
-  failed task - `WARN` rather than `ERROR` because `SharePointListDataStore` and
-  `SharePointPageDataStore` submit one task per document, so a bad crawl would otherwise raise one
-  notification per document. This `ERROR` is the notification, and there is at most one of it per
-  crawl. Its count is a snapshot taken as the shutdown ends, and on a timed-out shutdown the tasks
-  being cancelled can still go on to fail after it is read, so it can undercount; the `WARN` lines
-  are the complete record. Before this release, an escaped failure either vanished with no log line
-  at all, or - when the pool's queue was already full - ran on the submitting thread instead and
-  propagated out of the crawl itself, aborting it outright; which of the two happened depended on
-  queue timing, not on anything the operator controlled.
+  failed task - `WARN` rather than `ERROR`, so that a bad crawl does not raise one notification per
+  task. This `ERROR` is the notification, and there is at most one of it per crawl. Its count is a
+  snapshot taken as the shutdown ends, and on a timed-out shutdown the tasks being cancelled can
+  still go on to fail after it is read, so it can undercount; the `WARN` lines are the complete
+  record. A failed task does not abort the crawl.
 
 Both messages, and the per-task failure line, name the concrete DataStore by its Java class name
 (e.g. `OneDriveDataStore`), so an operator running several Microsoft 365 crawls in one Fess
 instance can tell which one produced it.
+
+> **Upgrading from 15.8.x?** A crawl that looked clean can start producing notifications; see [UPGRADING.md](UPGRADING.md#crawl-completion-error-messages).
 
 #### `number_of_threads` is capped
 
@@ -846,7 +829,7 @@ no effect at all. The cap is logged at `DEBUG` when it applies.
 | `exclude_team_ids` | Comma-separated team IDs to exclude | - | Multiple teams to skip |
 | `include_visibility` | Team visibility levels to include | All | Comma-separated: `public`, `private` |
 | `channel_id` | Specific channel ID to crawl | All channels | Within specified team |
-| `chat_id` | Specific chat ID to crawl | - | For 1:1 or group chats |
+| `chat_id` | Specific chat ID to crawl | - | For 1:1 or group chats. It does not restrict the team crawl, which still runs |
 | `ignore_replies` | Skip reply messages | `false` | Process only root messages |
 | `append_attachment` | Include attachments in content | `true` | Append attachment text to message body |
 | `max_content_length` | Byte cap on the text extracted from **each Teams attachment** | `-1` (defer to Fess's **default** content-length limit - the Teams extraction passes no MIME type, so a per-MIME-type limit can never apply here) | Only reached when `append_attachment=true`. An attachment over the cap contributes no text; whether that also fails the message depends on Fess's `crawler.ignore.content.exception`. See [`max_content_length` is applied twice](#max_content_length-is-applied-twice) |
@@ -855,9 +838,9 @@ no effect at all. The cap is logged at `DEBUG` when it applies.
 | `title_timezone_offset` | Timezone offset for message titles | `Z` | e.g., `Z`, `+09:00`, `-05:00` |
 | `start_date` | Inclusive earliest message timestamp to index | - | `yyyy-MM-dd` (UTC start of day) or an ISO-8601 date-time **carrying an explicit offset or `Z`**, e.g. `2026-01-01` or `2026-01-01T09:00:00+09:00`. A zone-less `2026-01-01T09:00:00` is rejected. An unparseable value is logged and ignored |
 | `end_date` | Inclusive latest message timestamp to index | - | `yyyy-MM-dd` (UTC end of day, `23:59:59.999999999Z`) or an ISO-8601 date-time carrying an explicit offset or `Z`. An unparseable value is logged and ignored |
-| `number_of_threads` | Number of processing threads | `1` | Concurrent message processing |
+| `number_of_threads` | Number of processing threads | `1` | Concurrent channel processing |
 | `default_permissions` | Default role assignments | - | Additional permissions for all messages |
-| `ignore_error` | Continue crawling when a team, channel or chat cannot be processed | `false` | When `true`, an unresolvable `team_id` or `channel_id`, a team whose channels cannot be listed, a channel whose messages cannot be fetched, and a configured `chat_id` that fails to process are logged and skipped instead of aborting the crawl. Failures while enumerating **all** teams were already skipped and are unaffected; a `team_id` listed in `exclude_team_ids` that cannot be resolved still aborts, so that a team you asked to exclude is never silently crawled |
+| `ignore_error` | Continue crawling when a team, channel or chat cannot be processed | `false` | When `true`, an unresolvable `team_id` or `channel_id`, a failure listing an explicitly configured team's channels, and a configured `chat_id` that fails to process are logged and skipped instead of aborting the crawl. A channel whose messages cannot be fetched never aborts the whole crawl: at `false` it is also counted as a failed crawling task. When crawling **all** teams, a team whose channels cannot be listed is skipped at either setting. A `team_id` listed in `exclude_team_ids` that cannot be resolved always aborts, so that a team you asked to exclude is never silently crawled |
 
 **How the Teams date range is applied**
 
@@ -907,15 +890,15 @@ one `WARN` at crawl start, and then **both** bounds are dropped, so the crawl ru
 unfiltered rather than reporting success over an empty index. Equal bounds are a legitimate
 one-instant range and do not warn, and a lone bound cannot be inverted, so it does not either.
 
-A typo therefore gives you the unfiltered crawl you had before the parameter existed - it never
+A typo therefore gives you an unfiltered crawl - it never
 aborts the crawl and never silently empties the index. With both parameters unset - the default -
-nothing is filtered and behaviour is unchanged.
+nothing is filtered.
 
 > **Upgrading from 15.8.x?** An all-teams crawl now indexes documents and the data config's Permissions field now reaches Teams ACLs; review before re-crawling, see [UPGRADING.md](UPGRADING.md#teams-and-onenote-all-teams-crawl-and-the-permissions-field).
 
 #### Teams Implementation Details
 
-The TeamsDataStore provides comprehensive Microsoft Teams content crawling with the following capabilities:
+TeamsDataStore crawls Teams content as follows.
 
 **Core Functionality:**
 - **Team-based Crawling**: Processes teams, channels, and messages hierarchically
@@ -933,18 +916,18 @@ The TeamsDataStore provides comprehensive Microsoft Teams content crawling with 
 
 **Content Processing:**
 - **Message Title Generation**: Creates searchable titles using sender name and formatted timestamp
-- **Content Extraction**: Extracts message body content (text/HTML) with proper formatting
+- **Content Extraction**: Extracts the message body as plain text (HTML tags are stripped)
 - **Attachment Handling**: Optionally includes attachment information in message content
 - **Reply Threading**: Supports crawling of reply messages with parent message context
-- **System Event Filtering**: Automatically filters out system-generated messages
+- **System Event Filtering**: Skips system event messages unless `ignore_system_events=false`
 
 **Message Metadata Fields:**
-The implementation extracts comprehensive message metadata including:
+The message metadata includes:
 - Basic properties: id, subject, body, created/modified timestamps
 - Sender information: from user/application details
 - Conversation context: team, channel, parent message references
 - Interaction data: mentions and importance level (reactions are **not** published as a script key)
-- Rich content: attachments, hosted contents, web URLs
+- Message content: attachments, hosted contents, web URLs
 - Permission data: role-based access control from team/channel membership
 
 See the [Teams script key table](#teams) above for the full list of `message.*` keys.
@@ -960,11 +943,11 @@ See the [Teams script key table](#teams) above for the full list of `message.*` 
   it, and reused for every later message and reply in that channel
 
 **Error Handling & Resilience:**
-- **Configurable Error Handling**: `ignore_error` relaxes the five failures that abort a Teams
-  crawl today - an unresolvable `team_id`, an unresolvable `channel_id`, a failure listing an
-  explicitly configured team's channels, a failure fetching a channel's messages, and a failure
-  processing a configured `chat_id`. It does not change any other path: at the default `false` a
-  Teams crawl behaves exactly as it did before the parameter was honoured
+- **Configurable Error Handling**: `ignore_error` relaxes five failures - an unresolvable
+  `team_id`, an unresolvable `channel_id`, a failure listing an explicitly configured team's
+  channels, a failure fetching a channel's messages, and a failure processing a configured
+  `chat_id`. At the default `false` they abort the crawl, except a channel's message fetch, which
+  ends that channel only and is counted as a failed crawling task
 - **Always-tolerated failures**: when crawling **all** teams (no `team_id`), a team whose channels
   cannot be listed is skipped regardless of `ignore_error`. At normal log levels this is one `WARN`
   ("Skipping this team"). Note that enabling `DEBUG` for this class **replaces** that `WARN` with a
@@ -974,15 +957,15 @@ See the [Teams script key table](#teams) above for the full list of `message.*` 
   even with `ignore_error=true`; ignoring it would crawl a team you asked to exclude
 - **Per-message failures**: a message that fails to index is recorded in the failure-URL list and
   the crawl continues, independent of `ignore_error`
-- **Comprehensive Logging**: Debug and info level logging for monitoring progress
-- **Thread Pool Management**: Proper executor service shutdown and cleanup
-- **Interruption Handling**: Graceful handling of thread interruption
+- **Logging**: Debug and info level logging for monitoring progress
+- **Thread Pool Management**: The thread pool is shut down when the crawl ends
+- **Interruption Handling**: An interrupted crawl stops waiting for its tasks and cancels them
 
 **Content Filtering:**
 - **Reply Message Filtering**: Option to skip reply messages and process only root messages
 - **Date Range Filtering**: `start_date`/`end_date` bound which messages are indexed, applied
   client-side after fetching - see "How the Teams date range is applied" above
-- **System Event Filtering**: Automatic detection and filtering of system-generated events
+- **System Event Filtering**: Controlled by `ignore_system_events`
 - **No pattern matching**: `include_pattern` and `exclude_pattern` are **not** supported by
   TeamsDataStore. It reads neither one, so setting either has no effect at all - not on message
   content, not on message URLs, and not on team or channel names. See the
@@ -993,14 +976,13 @@ See the [Teams script key table](#teams) above for the full list of `message.*` 
 **Use Cases:**
 - **Team Communication Search**: Find conversations across teams and channels
 - **Knowledge Discovery**: Search team discussions for solutions and decisions
-- **Compliance Monitoring**: Index team communications for compliance requirements
 - **Chat History Search**: Search through direct and group chat conversations
 
 ### OneNote-Specific Parameters
 
 | Parameter | Description | Default | Notes |
 |-----------|-------------|---------|-------|
-| `site_note_crawler` | Enable crawling of site notebooks | `true` | Crawls notebooks in every SharePoint site in the tenant, or in `site_id` alone when that is set. Earlier releases crawled the root site and nothing else |
+| `site_note_crawler` | Enable crawling of site notebooks | `true` | Crawls notebooks in every SharePoint site in the tenant, or in `site_id` alone when that is set |
 | `site_id` | Restrict site notebooks to one site | - | Site ID as `hostname,siteCollectionId,siteId`. Leave unset to enumerate every site, the same way `sharePointPageDataStore` reads this parameter. Under the delegated authentication OneNote requires, the sites listed are the ones the signed-in account can reach (`GET /sites?search=*`) |
 | `user_note_crawler` | Enable crawling of user notebooks | `true` | Crawls personal OneNote notebooks for licensed users |
 | `group_note_crawler` | Enable crawling of group notebooks | `true` | Crawls shared notebooks in Microsoft 365 groups |
@@ -1034,7 +1016,7 @@ password=********
 ```
 
 `client_secret` is not needed there (the delegated flow is a public-client one) and is ignored when
-`username`/`password` are set. Setting only one of the two is rejected at startup rather than
+`username`/`password` are set. Setting only one of the two is rejected when the crawl starts rather than
 falling back to app-only, so a typo cannot silently crawl as the wrong identity.
 
 **App registration:** enable *Allow public client flows* and grant the **delegated** equivalents of
@@ -1064,21 +1046,20 @@ Recommended setup, which keeps site and group notebooks fully covered:
 
 Owners the account cannot see are skipped with a `WARN` and the crawl continues - under this setup
 that is the normal case, not a fault. A 401, by contrast, means the credentials themselves were
-refused and aborts the crawl unless `ignore_error=true`; before this was fixed such a crawl finished
-reporting success with nothing indexed.
+refused and aborts the crawl unless `ignore_error=true`.
 
-ACLs are unaffected: notebooks still carry the roles described above, so query-time permission
-filtering behaves exactly as before. What changes is coverage, not access control.
+Delegated authentication does not change the ACLs: notebooks carry the roles described above. What
+differs from an app-only crawl is coverage, not access control.
 
 > **Upgrading an existing OneNote data config?** It needs `username`/`password` and a re-crawl; see [UPGRADING.md](UPGRADING.md#onenote-delegated-authentication-and-site-notebooks-on-every-site) and [UPGRADING.md](UPGRADING.md#onenote-failure-url-rows-keyed-by-notebook-url).
 
 #### OneNote Implementation Details
 
-The OneNoteDataStore provides comprehensive OneNote notebook crawling with the following implementation features:
+OneNoteDataStore crawls notebooks as follows.
 
 **Core Functionality:**
-- **Multi-Source Notebook Crawling**: Processes notebooks from three distinct sources in a systematic order
-- **Aggregated Content Extraction**: Consolidates all sections and pages within each notebook into searchable content
+- **Multi-Source Notebook Crawling**: Processes site, user and group notebooks, in that order
+- **Aggregated Content Extraction**: Combines the sections and pages of each notebook into one searchable document
 - **Permission Mapping**: User and group notebooks get a role synthesized from the owner's ID,
   plus `default_permissions` when configured. Site notebooks carry no per-user or per-group role
   at all - Microsoft Graph exposes no app-only way to read a SharePoint site's user and group role
@@ -1094,35 +1075,33 @@ The OneNoteDataStore provides comprehensive OneNote notebook crawling with the f
 
 **Content Processing Pipeline:**
 1. **Notebook Discovery**: Uses Microsoft Graph API to enumerate notebooks based on enabled crawling modes
-2. **Section Traversal**: For each notebook, retrieves all sections within it
-3. **Page Content Extraction**: For each section, fetches all pages and extracts their HTML content
-4. **Content Aggregation**: Combines all page content using Tika to extract plain text from HTML
+2. **Section Traversal**: For each notebook, retrieves the sections listed by `.../notebooks/{id}/sections`. It does not request section groups
+3. **Page Content Extraction**: For each section, fetches all pages and their HTML content
+4. **Content Aggregation**: Extracts plain text from each page's HTML with Fess's extractor and concatenates it
 5. **Metadata Enrichment**: Captures notebook metadata including creation/modification times and access URLs
 
 **Configuration Flexibility:**
 - **Selective Crawling**: Enable/disable specific notebook sources independently
 - **Boolean Parameter Handling**: Case-insensitive boolean values (`true`, `True`, `TRUE`, `false`, `False`, `FALSE`)
-- **Invalid Value Handling**: Invalid boolean values default to `false` for safety
+- **Invalid Value Handling**: Any other value, including an empty one, is treated as `false`
 - **Null Value Handling**: Null or missing parameters use default values (all crawlers enabled by default)
 
 **Performance Optimizations:**
 - **Concurrent Processing**: Configurable thread pool for parallel notebook processing
-- **Content Size Tracking**: Monitors and reports content size for each notebook
+- **Content Size Tracking**: The length of each notebook's extracted text is exposed as `notebook.size`
 
 Notebooks, sections, pages and page content are each fetched with their own Graph request; the
 plugin issues no `$batch` request anywhere.
 
 **Error Handling & Resilience:**
-- **Graceful Degradation**: Handles invalid parameter values by defaulting to safe configurations
-- **Thread Pool Management**: Proper executor service lifecycle management with shutdown handling
-- **Comprehensive Logging**: Debug-level logging for monitoring crawling progress and troubleshooting
+- **Thread Pool Management**: The thread pool is shut down when the crawl ends
+- **Logging**: Debug-level logging for monitoring crawling progress and troubleshooting
 - **404 Visibility**: A `404` when listing a site's or group's notebooks is logged at `WARN`, not
   `debug` - it usually means that site or group has no notebooks, but the same response is also
   what a request sent to the wrong Graph path would return, so it is worth seeing. A `404` for a
   *user's* notebooks stays at `debug`: an unprovisioned personal site 404s there routinely for any
-  tenant with unlicensed-for-OneDrive or never-logged-in users, and the user path was never the
-  one this fix repaired, so logging one `WARN` per such user would add volume without adding
-  diagnostic value.
+  tenant with unlicensed-for-OneDrive or never-logged-in users, so logging one `WARN` per such user
+  would add volume without adding diagnostic value.
 - **Site Enumeration Failures**: a failure listing the tenant's sites - or resolving the one named
   by `site_id` - only skips the site notebooks; user and group notebook crawling continues
   regardless. A single site that Graph returns without an id is skipped on its own, leaving the
@@ -1135,7 +1114,7 @@ plugin issues no `$batch` request anywhere.
   names the OneNote app-only retirement and the `username`/`password` parameters that fix it
 
 **Content Metadata Fields:**
-The implementation extracts and indexes the following notebook metadata:
+Scripts receive the following notebook metadata:
 - `notebook.name`: The display name of the notebook
 - `notebook.contents`: Aggregated text content from all sections and pages
 - `notebook.size`: Total size of the extracted content in characters
@@ -1147,9 +1126,7 @@ The implementation extracts and indexes the following notebook metadata:
 
 **Use Cases:**
 - **Knowledge Base Search**: Search across organizational OneNote documentation
-- **Personal Note Discovery**: Find information in personal OneNote notebooks
 - **Team Collaboration Search**: Search shared team notebooks for meeting notes and project documentation
-- **Cross-Platform Content**: Index OneNote content created from web, desktop, and mobile applications
 
 ### OneDrive-Specific Parameters
 
@@ -1157,7 +1134,7 @@ The implementation extracts and indexes the following notebook metadata:
 |-----------|-------------|---------|-------|
 | `max_content_length` | Maximum file size in bytes. Checked against the drive item's Graph-reported size before download, and again by the extractor against the bytes read | `-1` (defer to Fess's per-MIME-type limit, **not** unlimited) | Files over the cap are not indexed at all - see [`max_content_length` is applied twice](#max_content_length-is-applied-twice) |
 | `ignore_folder` | Skip folder documents | `true` | Process files only, ignore folders |
-| `supported_mimetypes` | Supported MIME types pattern | `.*` | Regex pattern for supported file types |
+| `supported_mimetypes` | Supported MIME types pattern | `.*` | Comma-separated regular expressions; an item is crawled when its MIME type fully matches one of them |
 | `drive_id` | Additional specific drive ID to crawl | - | Adds a fourth crawl of that one drive. It does **not** restrict the others: the three `*_drive_crawler` modes still run according to their own flags (all default to `true`), so setting only `drive_id` crawls that drive *in addition to* everything else. To crawl one drive and nothing else, also set `shared_documents_drive_crawler`, `user_drive_crawler` and `group_drive_crawler` to `false` |
 | `shared_documents_drive_crawler` | Enable SharePoint document library crawling | `true` | Enumerates every SharePoint site and crawls the files in its document libraries (drives whose `driveType` is `documentLibrary`). Personal sites, which `GET /sites` also returns, are skipped: their drive is the user's OneDrive (`business`), crawled only by `user_drive_crawler`. It does **not** crawl the signed-in user's own OneDrive - no `/me/drive` request is ever issued by this DataStore |
 | `user_drive_crawler` | Enable user drives crawling | `true` | Crawl all licensed users' drives |
@@ -1241,7 +1218,7 @@ rather than through a listed group, loses that access.
 encrypted, so its content cannot be extracted. When no `@protected` rule is configured, a label
 that applies encryption and has no rule of its own gets the `*` rule, if any, with `no_content`
 added, so the file is searchable by name and metadata instead of failing extraction. This default needs the label definition; without
-`SensitivityLabel.Read` such files are downloaded as before. Set `@protected=index` to download
+`SensitivityLabel.Read` such files are downloaded like any other. Set `@protected=index` to download
 them anyway.
 
 **When labels cannot be read.** If `extractSensitivityLabels` fails - for example with `423 Locked`
@@ -1257,12 +1234,12 @@ response without a `labels` property is treated as a failure, not as an unlabele
 
 #### OneDrive Implementation Details
 
-The OneDriveDataStore provides comprehensive Microsoft 365 file crawling capabilities with the following implementation features:
+OneDriveDataStore crawls files as follows.
 
 **Core Functionality:**
 - **Multi-Drive Type Support**: Processes files from OneDrive personal drives, SharePoint document libraries (via Drive API), and Microsoft 365 group drives
-- **Hierarchical File Traversal**: Recursively crawls drive items starting from root, handling both files and folders with proper parent-child relationships
-- **Content Extraction & Indexing**: Each file becomes a searchable entity with extracted content, metadata, and permission information
+- **Hierarchical File Traversal**: Recursively crawls drive items starting from root, handling both files and folders
+- **Content Extraction & Indexing**: Each file becomes a document with extracted content, metadata, and permission information
 - **Permission Integration**: Extracts and maps Microsoft 365 access permissions to Fess role-based access control
 
 **Crawling Modes (Processing Order):**
@@ -1276,28 +1253,28 @@ The OneDriveDataStore provides comprehensive Microsoft 365 file crawling capabil
 2. **Item Enumeration**: Retrieves drive items using pagination with `DriveItemCollectionResponse` and `@odata.nextLink` handling
 3. **Content Filtering**: Applies MIME type filtering, file size limits, and include/exclude patterns before processing
 4. **Content Extraction**: Uses Tika extractor with configurable name (`extractorName`, default: "tikaExtractor") for text extraction from supported file types
-5. **Metadata Enrichment**: Extracts comprehensive file metadata including timestamps, permissions, and parent folder information
-6. **URL Generation**: Creates user-friendly URLs based on crawler type and SharePoint/OneDrive location patterns
+5. **Metadata Enrichment**: Collects file metadata including timestamps, permissions, and parent folder information
+6. **URL Generation**: Keeps the item's `webUrl`, or rebuilds a path-based URL for a `/_layouts/` viewer URL (see below)
 
 **Performance Optimizations:**
-- **Concurrent Processing**: Configurable thread pool (`number_of_threads`) for parallel processing of multiple drives and files
-- **Efficient Pagination**: Handles Microsoft Graph API pagination using `@odata.nextLink` with helper methods
-- **Smart Filtering**: Pre-filters items by MIME type patterns and file size before expensive content extraction
-- **Identity Caching**: The Graph client caches the user/group lookups this DataStore's ACL building repeats - see [`cache_size` and the client's lookup caches](#cache_size-and-the-clients-lookup-caches). There is no drive-ID cache: earlier releases of this document described one (`cachedUserDriveId`/`driveIdCacheLock`), but it had no callers and has been removed
+- **Concurrent Processing**: Configurable thread pool (`number_of_threads`) for parallel processing of drive items; drives are enumerated one at a time
+- **Pagination**: Follows Microsoft Graph's `@odata.nextLink`
+- **Filtering**: Items are filtered by MIME type pattern and file size before content extraction
+- **Identity Caching**: The Graph client caches the user/group lookups this DataStore's ACL building repeats - see [`cache_size` and the client's lookup caches](#cache_size-and-the-clients-lookup-caches).
 
 **Error Handling & Resilience:**
 - **Configurable Error Tolerance**: `ignore_error` relaxes exactly one failure here - a file whose content cannot be extracted is indexed with empty contents instead of failing. It does not affect item enumeration; see [`ignore_error` scope differs by DataStore](#ignore_error-scope-differs-by-datastore)
 - **Exception Classification**: Differentiates between access exceptions and general exceptions for appropriate error handling
-- **Failure URL Tracking**: Integration with Fess failure URL service for monitoring and retry capabilities
-- **Comprehensive Logging**: Debug-level logging for detailed crawling progress monitoring and troubleshooting
+- **Failure URL Tracking**: Failed items are recorded in Fess's failure URL list
+- **Logging**: Debug-level logging for crawling progress and troubleshooting
 
 **Content Metadata Extraction:**
-The implementation extracts and indexes 30+ metadata fields per file:
+Scripts receive more than 30 `file.*` metadata fields per file:
 - **Basic Properties**: name, description, size, MIME type, file type, creation/modification timestamps
 - **Location & Access**: web URLs, WebDAV URLs, processed URLs for SharePoint navigation
 - **Version Control**: ETag, CTag for change detection and synchronization
 - **Creator Information**: user, application, and device details for created/modified by tracking
-- **Rich Metadata**: image/photo/video properties, geographic location data, file hash values
+- **Media and Other Metadata**: image/photo/video properties, geographic location data, file hash values
 - **Folder Structure**: parent reference information including path, name, and ID
 - **Specialized Data**: publication info, search result metadata, special folder classification
 - **Permission Data**: role-based access control extracted from Microsoft Graph permissions API
@@ -1305,14 +1282,14 @@ The implementation extracts and indexes 30+ metadata fields per file:
 **URL Processing Strategy:**
 A `webUrl` that is not a `/_layouts/` viewer URL is indexed as it is. For a `/_layouts/` URL the
 implementation rebuilds a path-based URL from the item's parent path and name:
-- **SharePoint Libraries**: `{siteUrl}/Shared%20Documents/{path}` for shared/group drives
-- **OneDrive Personal**: `{siteUrl}/Documents/{path}` for user drives
-- **Custom Drives**: `{driveWebUrl}/{path}` for specific drive crawling - the drive's own Graph
-  `webUrl`, not its display name
-- **URL Encoding**: Graph percent-encodes `parentReference.path` but not `DriveItem.name`, so the
-  parent segments are used unchanged and only the item name is encoded
+- **All crawling modes**: `{driveWebUrl}/{path}` - the drive's own Graph `webUrl`, not its display name
+- **When the drive has no `webUrl`**: `{siteUrl}/Shared%20Documents/{path}` for shared and group
+  drives, `{siteUrl}/Documents/{path}` for user drives, and `{siteUrl}/{encodedDriveName}/{path}` for
+  a `drive_id` crawl
+- **URL Encoding**: each parent path segment is decoded and then encoded once, so it does not matter
+  whether Graph returns `parentReference.path` raw or percent-encoded; the item name is encoded once
 
-The library segments above are deliberately the English ones. A SharePoint library's URL segment
+The fallback library segments are deliberately the English ones. A SharePoint library's URL segment
 does not localize - only its display name does - so `/Shared%20Documents` and `/Documents` are
 correct on a non-English tenant too.
 
@@ -1320,7 +1297,7 @@ correct on a non-English tenant too.
 - **Configurable Limits**: `max_content_length` parameter with fallback to Fess content length helper
 - **MIME Type Support**: Regex pattern matching for `supported_mimetypes` (default: all types)
 - **Folder Handling**: Optional folder document creation controlled by `ignore_folder` parameter
-- **Size Validation**: Pre-extraction validation to avoid processing oversized files
+- **Size Validation**: Oversized files are rejected before download
 
 ### SharePoint Document Library Parameters
 
@@ -1358,25 +1335,23 @@ SharePoint site IDs contain commas as part of their format (`hostname,siteCollec
 
 #### SharePoint Document Library Implementation Details
 
-The SharePointDocLibDataStore provides comprehensive metadata indexing for SharePoint document libraries across your organization with the following key features:
+SharePointDocLibDataStore indexes document library metadata as follows.
 
 **Core Functionality:**
-- **Library-Level Indexing**: Each SharePoint document library becomes a single searchable entity in the Fess index, combining library metadata with site context for enhanced discoverability
+- **Library-Level Indexing**: Each SharePoint document library becomes a single document in the Fess index, combining library metadata with site context
 - **Site Traversal**: Supports crawling all accessible sites or targeting specific sites using the `site_id` parameter
 - **System Library Filtering**: Automatically excludes system document libraries (Form Templates, Style Library, etc.) unless explicitly configured otherwise with `ignore_system_libraries` parameter
-- **Permission Integration**: Extracts and maps SharePoint access permissions to Fess role-based access control
+- **Permission Integration**: Maps the permissions of the library's root to Fess role-based access control
 
 **Content Aggregation:**
-The implementation creates rich, searchable content by combining:
+`doclib.content` combines:
 - Document library name and description
-- Parent SharePoint site name and context
-- Library creation and modification timestamps
-- Access permission information
-- Standardized URLs for both Graph API access and user navigation
+- Parent SharePoint site name
+
+Timestamps, roles and URLs are separate `doclib.*` keys, not part of the content.
 
 **URL Generation Strategy:**
-- **Graph API URL**: preserved from the Microsoft Graph response for API compatibility
-  (`doclib.web_url`)
+- **Graph `webUrl`**: the value from the Microsoft Graph response, unmodified (`doclib.web_url`)
 - **Browser URL**: the URL used for user navigation (`doclib.url`), which is the drive's Graph
   `webUrl` - Graph defines it as the URL that displays the resource in the browser, so it is
   already the correct link
@@ -1388,39 +1363,37 @@ The implementation creates rich, searchable content by combining:
 
 **Multi-Threading Support:**
 - Configurable concurrent processing using `number_of_threads` parameter (default: 1)
-- Thread-safe execution with proper ExecutorService management and resource cleanup
-- Graceful handling of thread interruption during long-running operations
+- The thread pool is shut down when the crawl ends
+- An interrupted crawl stops waiting for its tasks and cancels them
 - Executor shutdown waits `executor_shutdown_timeout` seconds (default 60) before cancelling whatever has not finished
 
 **Error Handling & Resilience:**
-- Comprehensive error tracking with integration into Fess failure URL service
+- Failures are recorded in Fess's failure URL list
 - Configurable error handling via `ignore_error` parameter (default: false)
-- Detailed logging for monitoring and troubleshooting crawling operations
-- Statistical tracking for performance monitoring and reporting using CrawlerStatsHelper
+- Logging for monitoring and troubleshooting crawling operations
+- Crawl statistics are recorded with Fess's CrawlerStatsHelper
 - Distinction between CrawlingAccessException and general exceptions for appropriate handling
 
 **Performance Optimizations:**
-- Efficient site and drive enumeration using Microsoft Graph API with pagination support
+- Site and drive enumeration follows Microsoft Graph's pagination
 - Drive type filtering to process only document library drives (`documentLibrary` type)
 - Parallel processing of multiple document libraries within sites using ExecutorService
-- Memory-efficient processing with proper resource management and cleanup
 
 **Configuration Flexibility:**
-- **Site Exclusion**: Advanced `exclude_site_id` parameter supporting both simple comma-separated IDs and complex SharePoint site ID format with semicolon separation
+- **Site Exclusion**: `exclude_site_id` accepts both simple comma-separated IDs and full SharePoint site IDs separated by semicolons
 - **Pattern Filtering**: Support for `include_pattern` and `exclude_pattern` regex filtering on the library's browser URL (`doclib.url`), not its display name - via the same Fess `UrlFilter` OneDriveDataStore uses
 - **Permission Management**: Default permissions assignment via `default_permissions` parameter
-- **Threading Control**: Configurable `number_of_threads` for optimal performance tuning
+- **Threading Control**: Configurable `number_of_threads`
 
 **Integration with Fess Security Model:**
-- Automatic extraction of SharePoint permissions using Microsoft Graph API drive permissions endpoint
-- Conversion of Microsoft 365 access permissions to Fess role format with proper encoding
-- Support for default permission assignment via configuration parameters
-- Inheritance of site-level permissions for document libraries with pagination support for large permission sets
+- Reads permissions from the Microsoft Graph drive permissions endpoint, for the drive root only, following pagination
+- Converts them to Fess role format
+- Supports default permission assignment via configuration parameters
+- Does not read site-level role assignments separately
 
 **Use Cases:**
 - **Document Library Discovery**: Find and access specific SharePoint document libraries across the organization
 - **Content Organization**: Search for document libraries by name, description, or site context
-- **Permission Auditing**: Identify document libraries and their access permissions
 - **Site Navigation**: Discover available document libraries within SharePoint sites
 
 **Important Note**: This data store focuses on document library metadata indexing. For indexing individual files within SharePoint document libraries, use the OneDriveDataStore which handles SharePoint document library files through the Microsoft Graph Drive API.
@@ -1430,46 +1403,46 @@ The implementation creates rich, searchable content by combining:
 | Parameter | Description | Default | Notes |
 | --- | --- | --- | --- |
 | `site_id` | SharePoint site ID containing lists | All sites | Full site ID format: `hostname,siteCollectionId,siteId`. **Not required**: left unset, the DataStore enumerates every accessible site (`GET /sites`) and crawls the lists in each, which also means it then needs `Sites.Read.All` rather than `Sites.Selected` |
-| `list_id` | Specific list ID to crawl | All lists | If specified, only this list will be crawled |
+| `list_id` | Specific list ID to crawl | All lists | If specified, only this list will be crawled. Set `site_id` too: without it the list is requested from every site, and a site that does not have it fails, which aborts the crawl unless `ignore_error=true` |
 | `exclude_list_id` | Comma-separated list IDs to exclude | - | Multiple list IDs separated by commas |
-| `list_template_filter` | Filter which lists - and, since this fix, which of their items - are processed, by template type | - | Comma-separated numeric IDs and/or Graph template names, e.g. `100,101` or `genericList,documentLibrary`; see [List Template Types](#list-template-types) below |
+| `list_template_filter` | Filter which lists, and which of their items, are processed, by template type | - | Comma-separated numeric IDs and/or Graph template names, e.g. `100,101` or `genericList,documentLibrary`; see [List Template Types](#list-template-types) below |
 | `ignore_system_lists` | Skip system lists | `true` | Excludes lists Graph marks as system-managed (`system` facet) or hidden (`list.hidden`, e.g. `TaxonomyHiddenList`), plus lists like User Information, Workflow Tasks |
-| `ignore_error` | Continue crawling on errors | `false` | Set to `true` to skip failed items |
+| `ignore_error` | Continue crawling on errors | `false` | Set to `true` to continue past a site or list that fails; a failed item is skipped at either setting - see [`ignore_error` scope differs by DataStore](#ignore_error-scope-differs-by-datastore) |
 | `include_pattern` | Regex pattern for item titles to include | - | Filter items by title matching |
 | `exclude_pattern` | Regex pattern for item titles to exclude | - | Skip items with matching titles |
-| `number_of_threads` | Number of processing threads | `1` | Concurrent list processing |
+| `number_of_threads` | Number of processing threads | `1` | Concurrent list item processing |
 | `default_permissions` | Default role assignments | - | Additional permissions for all items |
 
 #### SharePoint List Implementation Details
 
-The SharePointListDataStore provides comprehensive crawling and indexing of SharePoint lists and list items with the following capabilities:
+SharePointListDataStore crawls SharePoint lists and list items as follows.
 
 **Core Functionality:**
-- **List Item Indexing**: Each SharePoint list item becomes a searchable entity with dynamic field extraction and content aggregation
+- **List Item Indexing**: Each SharePoint list item becomes a document, with its fields and content
 - **Site-Specific Crawling**: Set `site_id` to target lists within one SharePoint site. It is optional - unset, every accessible site is enumerated and crawled
 - **List Filtering**: Supports crawling all lists or specific lists using `list_id`, with exclusion capabilities via `exclude_list_id`
-- **Template-Based Filtering**: Filter which lists - and which of their items are processed - by SharePoint template type, using numeric IDs or Graph template names (e.g. `100`/`genericList` for Generic Lists, `101`/`documentLibrary` for Document Libraries). Without this filter, only generic-list items are processed (unchanged default behavior); setting it also opens up processing of items in the selected template(s), which previously never happened regardless of this filter
+- **Template-Based Filtering**: Filter which lists - and which of their items are processed - by SharePoint template type, using numeric IDs or Graph template names (e.g. `100`/`genericList` for Generic Lists, `101`/`documentLibrary` for Document Libraries). Without this filter, only generic-list items are processed (the default behavior); setting it also opens up processing of items in the selected template(s)
 - **System List Exclusion**: Automatically skips system lists unless explicitly configured otherwise
 
 **Content Extraction Strategy:**
-The implementation intelligently extracts content from list items:
+Content is extracted from list items as follows:
 - **Title Extraction**: Searches for title in common fields (Title, LinkTitle, FileLeafRef), then in the `URL` field of a Links list item (its description, or the address when the description is blank)
-- **Content Building**: Takes the first content field that has a value (Body, Description, Comments, Notes); an item with none of them takes the text values of the list's columns that Graph reports as neither read-only nor hidden, other than `Title`, `ContentType`, `FileLeafRef` and date and time columns
+- **Content Building**: Takes the first content field that has a value (Body, Description, Comments, Notes); an item with none of them takes the text values of the list's columns that Graph reports as neither read-only nor hidden, other than `Title`, `ContentType`, `FileLeafRef`, `FileType`, `ImageSize`, `PreviewOnForm` and date and time columns
 - **Dynamic Field Mapping**: Captures every field Graph returns for the item in the `item.fields` map, verbatim - SharePoint's own internal fields are **not** stripped
 - **Field Expansion**: Automatically re-reads the item with `$expand=fields` when the fields were not returned the first time
 - **Content columns are read once per list**: `GET /sites/{site-id}/lists/{list-id}/columns` is requested before a list's items, and only for a list whose items are indexed. Only strings and arrays of strings (multi-choice) are taken; numbers, yes/no values, objects such as a hyperlink, and date and time columns, which Graph returns as UTC timestamps, are not
 
 **Multi-Threading Support:**
 - Configurable concurrent processing using `number_of_threads` parameter
-- Thread pool management with proper resource cleanup
-- Parallel processing of multiple lists and list items
-- Graceful handling of thread interruption
+- The thread pool is shut down when the crawl ends
+- List items are processed in parallel; lists are read one at a time
+- An interrupted crawl stops waiting for its tasks and cancels them
 
 **Error Handling & Resilience:**
-- **Failure Tracking**: Integration with Fess failure URL service for error monitoring
+- **Failure Tracking**: Failed items are recorded in Fess's failure URL list
 - **Configurable Error Handling**: `ignore_error` parameter controls continuation on failures
-- **Statistical Tracking**: Monitors crawling progress with document counts and timing metrics
-- **Comprehensive Logging**: Debug and info level logging for troubleshooting
+- **Statistical Tracking**: Records crawl statistics for each item
+- **Logging**: Debug and info level logging for troubleshooting
 
 **Permission Management:**
 - No SharePoint permission is read. Microsoft Graph exposes no app-only way to read a site's,
@@ -1503,8 +1476,7 @@ The implementation intelligently extracts content from list items:
 **Use Cases:**
 - **Structured Data Search**: Index and search custom business data stored in SharePoint lists
 - **Task and Issue Tracking**: Search across task lists, issue trackers, and project lists
-- **Document Metadata**: Index document libraries managed as SharePoint lists
-- **Custom Applications**: Search data from Power Apps and custom SharePoint solutions
+- **Document Metadata**: Index document libraries managed as SharePoint lists (select them with `list_template_filter`)
 - **Business Process Content**: Index workflow-related lists and approval items
 
 ##### List Template Types
@@ -1530,8 +1502,7 @@ matches nothing; `109` or `pictureLibrary` does):
 
 A Tasks list created in SharePoint Online is template `171`, not the legacy Tasks template `107`,
 so select it with `171` or `tasksWithTimelineAndHierarchy`. `107` itself is not mapped: Graph's name
-for it has not been observed, and guessing would silently reintroduce the no-match problem this
-mapping exists to fix. Passing an unmapped ID numerically (e.g. `list_template_filter=107`) logs a
+for it has not been observed, and a wrong guess would silently match nothing. Passing an unmapped ID numerically (e.g. `list_template_filter=107`) logs a
 `WARN` ("Unknown list template ID ...; use the Graph template name instead") and matches nothing.
 To filter on a list type not in the table, enable `DEBUG` logging for `org.codelibs.fess.ds.ms365`
 (see [Debug Mode](#debug-mode) below), run a crawl, and read the `Template:` value logged for that
@@ -1548,10 +1519,10 @@ list - then use that literal string as the filter value.
 | Parameter | Description | Default | Notes |
 | --- | --- | --- | --- |
 | `site_id` | SharePoint site ID containing pages | All sites | Full site ID format: `hostname,siteCollectionId,siteId` |
-| `exclude_site_id` | Site IDs to exclude | - | A full site ID as-is; separate multiple IDs with `;` - see [exclude_site_id Format](#exclude_site_id-format) |
+| `exclude_site_id` | Site IDs to exclude | - | A full site ID as-is; separate multiple IDs with `;` - see [exclude_site_id Format](#exclude_site_id-format). This data store also excludes a site whose display name matches an entry as a regex, or whose URL contains it |
 | `ignore_system_pages` | Skip system pages | `true` | Excludes Forms, DevHome, and other system pages |
 | `page_type_filter` | Filter by page type | All types | Comma-separated: `news,article,page` |
-| `ignore_error` | Continue crawling on errors | `false` | Set to `true` to skip failed pages |
+| `ignore_error` | Continue crawling on errors | `false` | Has no practical effect: failed pages are skipped at either setting - see [`ignore_error` scope differs by DataStore](#ignore_error-scope-differs-by-datastore) |
 | `include_pattern` | Regex pattern for page URLs to include | - | Filter pages by URL matching |
 | `exclude_pattern` | Regex pattern for page URLs to exclude | - | Skip pages with matching URLs |
 | `number_of_threads` | Number of processing threads | `1` | Concurrent page processing |
@@ -1562,9 +1533,9 @@ list - then use that literal string as the filter value.
 - **Specific Site**: Set `site_id` to crawl only pages from that site
 - **Filtered Content**: Use `page_type_filter` to limit to specific page types (news, articles, etc.)
 
-**Content Processing**: Pages are processed with canvas layout expansion to extract rich content from web parts, including text formatting and embedded data when available through the Microsoft Graph API.
+**Content Processing**: Pages are fetched with their canvas layout expanded, and the text of their web parts is extracted as plain text.
 
-## 🔧 Development
+## Development
 
 ### Tech Stack
 
@@ -1619,7 +1590,7 @@ mvn clean package -DskipTests
 1. **Prerequisites**:
    ```bash
    # Check Java version
-   java -version  # Should be 21+
+   java -version  # Should be 21
    
    # Check Maven version  
    mvn -version   # Should be 3.8+
@@ -1641,8 +1612,7 @@ mvn clean package -DskipTests
 3. **IDE Setup**:
    - Import as Maven project
    - Set Java 21 as project SDK
-   - Enable annotation processing
-   - Use the Eclipse formatter config in `src/config/eclipse/formatter/`
+   - Format with `mvn formatter:format`, which uses the Eclipse formatter configuration set in fess-parent
 
 ### Testing Strategy
 
@@ -1662,25 +1632,23 @@ mvn test -X -Dtest=SharePointDocLibDataStoreTest
 
 ### Contributing Guidelines
 
-1. **Code Style**: Use the provided Eclipse formatter configuration
+1. **Code Style**: Run `mvn formatter:format`; CI runs `mvn formatter:validate`
 2. **Testing**: Write tests for new functionality using existing patterns
 3. **Documentation**: Update README and JavaDocs for API changes
-4. **Versioning**: Follow semantic versioning for releases
-5. **Pull Requests**: Ensure CI passes before submitting
+4. **Pull Requests**: Ensure CI passes before submitting
 
 ### Dependency Management
 
 The project uses Maven Shade Plugin to bundle Microsoft Graph SDK dependencies with package relocation to avoid conflicts:
 
 - **Relocated Packages**: `io.netty.*` → `org.codelibs.fess.ds.ms365.netty.*`
-- **Bundled Libraries**: Azure SDK, Microsoft Graph SDK v6, Reactor Netty
+- **Bundled Libraries**: Azure SDK, Microsoft Graph SDK v6, Kiota, OkHttp, Reactor Netty
 - **Provided Dependencies**: Fess framework, OpenSearch, Jakarta APIs
 
-## 📋 Usage Examples
+## Usage Examples
 
 ### Example 1: OneDrive File Search
 ```javascript
-// Fess search script mapping for OneDrive
 title=file.name
 content=file.description + "\n" + file.contents  
 mimetype=file.mimetype
@@ -1694,7 +1662,8 @@ role=file.roles
 ```properties
 # SharePoint list crawling with filtering
 site_id=contoso.sharepoint.com,686d3f1a-a383-4367-b5f5-93b99baabcf3,12048306-4e53-420e-bd7c-31af611f6d8a
-list_template_filter=100,101  # Generic lists and Document Libraries
+# Generic lists and Document Libraries
+list_template_filter=100,101
 ignore_system_lists=true
 include_pattern=.*Important.*
 exclude_pattern=.*Draft.*
@@ -1710,15 +1679,14 @@ default_permissions={role}sharepoint-users
 ```
 
 ### Example 3: Teams Content Search
+`team` and `channel` are set for channel messages only; a `chat_id` document has neither.
 ```javascript
-// Teams message indexing script
 title=message.title
 content=message.content
 created=message.created_date_time
 last_modified=message.last_modified_date_time
 url=message.web_url
 role=message.roles
-// Access additional fields
 team_name=team.displayName
 channel_name=channel.displayName
 sender=message.from.user.displayName
@@ -1735,7 +1703,7 @@ number_of_threads=2
 title_dateformat=yyyy/MM/dd'T'HH:mm:ss
 title_timezone_offset=+09:00
 
-# Exclude multiple teams
+# Exclude multiple teams (applies only when team_id is not set)
 exclude_team_ids=team1-id,team2-id,team3-id
 include_visibility=public,private
 
@@ -1748,14 +1716,12 @@ include_visibility=public,private
 
 ### Example 5: SharePoint Pages Content Search
 ```javascript
-// SharePoint pages indexing script
 title=page.title
 content=page.content
 created=page.created
 last_modified=page.modified
 url=page.url
 role=page.roles
-// Access additional page fields
 page_type=page.type
 author=page.author
 site_name=page.site.site_name
@@ -1779,7 +1745,7 @@ ignore_error=false
 # exclude_site_id=site1.sharepoint.com,guid1,guid1;site2.sharepoint.com,guid2,guid2
 ```
 
-## 🔍 Troubleshooting
+## Troubleshooting
 
 ### Common Issues
 
@@ -1793,17 +1759,17 @@ Solution: Verify Azure AD app permissions and admin consent
 
 **Rate Limiting**
 ```
-Solution: Adjust threading and implement backoff
+Solution: Reduce the request rate and adjust retries
 - Reduce number_of_threads parameter
-- Enable ignore_error to continue on throttling
+- Adjust max_retry_count and retry_interval
 - Monitor Microsoft Graph API limits
 ```
 
 **Large Content Issues**
 ```
 Solution: Configure content handling
-- Implement exclude_pattern for large files
-- Use OneDriveDataStore settings for file content extraction
+- Set max_content_length to cap file sizes
+- Use supported_mimetypes or exclude_pattern to leave files out (OneDriveDataStore)
 ```
 
 ### Debug Mode
@@ -1811,18 +1777,18 @@ Solution: Configure content handling
 Enable debug logging in Fess to troubleshoot issues:
 
 ```xml
-<!-- Add to log4j2.xml -->
+<!-- Add inside <Loggers> in app/WEB-INF/env/crawler/resources/log4j2.xml -->
 <Logger name="org.codelibs.fess.ds.ms365" level="DEBUG"/>
 ```
 
-## 📚 Additional Resources
+## Additional Resources
 
 - **Fess Documentation**: https://fess.codelibs.org/
 - **Microsoft Graph API**: https://docs.microsoft.com/en-us/graph/
 - **Azure AD App Registration**: https://docs.microsoft.com/en-us/azure/active-directory/develop/
 - **Issue Tracker**: https://github.com/codelibs/fess-ds-microsoft365/issues
 
-## 📄 License
+## License
 
 Licensed under the Apache License 2.0. See [LICENSE](LICENSE) for details.
 
