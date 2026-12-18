@@ -15,6 +15,8 @@
  */
 package org.codelibs.fess.ds.ms365;
 
+import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import static org.mockito.ArgumentMatchers.any;
@@ -1955,6 +1957,39 @@ public class OneNoteDataStoreTest extends UnitDsTestCase {
         final OneNoteDataStore dataStore = new OneNoteDataStore();
         // Must return normally, with ignore_error left at its default of false.
         dataStore.getNotebooks(client, new DataStoreParams(), NotebookScope.USER, "user-1", notebook -> {});
+    }
+
+    /** The routine 404 of a user is a DEBUG line, and it keeps the exception it was caught with. */
+    @Test
+    public void test_getNotebooks_404OfAUserIsLoggedWithItsException() {
+        final Microsoft365Client client = mock(Microsoft365Client.class);
+        final StatusApiException failure = new StatusApiException(404, "not found");
+        when(client.getNotebookPage(NotebookScope.USER, "user-1")).thenThrow(failure);
+
+        final List<LogEvent> events = Collections.synchronizedList(new ArrayList<>());
+        final org.apache.logging.log4j.core.Logger coreLogger =
+                (org.apache.logging.log4j.core.Logger) LogManager.getLogger(OneNoteDataStore.class);
+        final AbstractAppender appender = new AbstractAppender("test-onenote-404-debug-capture", null, null, false, Property.EMPTY_ARRAY) {
+            @Override
+            public void append(final LogEvent event) {
+                events.add(event.toImmutable());
+            }
+        };
+        appender.start();
+        final Level level = coreLogger.getLevel();
+        org.apache.logging.log4j.core.config.Configurator.setLevel(OneNoteDataStore.class.getName(), Level.DEBUG);
+        coreLogger.addAppender(appender);
+        try {
+            new OneNoteDataStore().getNotebooks(client, new DataStoreParams(), NotebookScope.USER, "user-1", notebook -> {});
+        } finally {
+            coreLogger.removeAppender(appender);
+            org.apache.logging.log4j.core.config.Configurator.setLevel(OneNoteDataStore.class.getName(), level);
+            appender.stop();
+        }
+
+        final LogEvent event = events.stream().filter(e -> e.getMessage().getFormattedMessage().contains("(404)")).findFirst().orElse(null);
+        assertNotNull("the 404 must be reported at debug level, got: " + messagesOf(events), event);
+        assertSame(failure, event.getThrown());
     }
 
     /**

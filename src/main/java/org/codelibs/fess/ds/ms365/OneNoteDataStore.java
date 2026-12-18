@@ -561,7 +561,7 @@ public class OneNoteDataStore extends Microsoft365DataStore {
                     // A user without a provisioned personal site 404s here routinely, and USER was never
                     // the path this fix repaired -- logging one line per licensed user buys nothing.
                     if (logger.isDebugEnabled()) {
-                        logger.debug("No notebooks found for {} {} (404).", scope, ownerId);
+                        logger.debug("No notebooks found for {} {} (404).", scope, ownerId, e);
                     }
                 } else {
                     // SITE and GROUP used to 404 because the request went to the wrong Graph root, so
