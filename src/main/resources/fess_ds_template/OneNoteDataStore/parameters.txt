@@ -1,0 +1,5 @@
+tenant=
+client_id=
+username=
+password=
+default_permissions=

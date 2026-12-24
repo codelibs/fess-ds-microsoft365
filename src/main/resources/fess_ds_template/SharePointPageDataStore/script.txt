@@ -1,0 +1,6 @@
+title=page.title
+content=page.content
+created=page.created
+last_modified=page.modified
+url=page.url
+role=page.roles

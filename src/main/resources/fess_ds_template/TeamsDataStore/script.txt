@@ -1,0 +1,6 @@
+title=message.title
+content=message.content
+created=message.created_date_time
+last_modified=message.last_modified_date_time
+url=message.web_url
+role=message.roles
