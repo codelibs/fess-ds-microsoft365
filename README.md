@@ -831,7 +831,7 @@ no effect at all. The cap is logged at `DEBUG` when it applies.
 | `channel_id` | Specific channel ID to crawl | All channels | Within specified team |
 | `chat_id` | Specific chat ID to crawl | - | For 1:1 or group chats. It does not restrict the team crawl, which still runs |
 | `ignore_replies` | Skip reply messages | `false` | Process only root messages |
-| `append_attachment` | Include attachments in content | `true` | Append attachment text to message body |
+| `append_attachment` | Include attachments in content | `true` | Append attachment text to message body. See [Who can find the text of an attachment](#who-can-find-the-text-of-an-attachment) |
 | `max_content_length` | Byte cap on the text extracted from **each Teams attachment** | `-1` (defer to Fess's **default** content-length limit - the Teams extraction passes no MIME type, so a per-MIME-type limit can never apply here) | Only reached when `append_attachment=true`. An attachment over the cap contributes no text; whether that also fails the message depends on Fess's `crawler.ignore.content.exception`. See [`max_content_length` is applied twice](#max_content_length-is-applied-twice) |
 | `ignore_system_events` | Skip system event messages | `true` | Filter out system notifications |
 | `title_dateformat` | Date format for message titles | `yyyy/MM/dd'T'HH:mm:ss` | Java date pattern |
@@ -917,7 +917,8 @@ TeamsDataStore crawls Teams content as follows.
 **Content Processing:**
 - **Message Title Generation**: Creates searchable titles using sender name and formatted timestamp
 - **Content Extraction**: Extracts the message body as plain text (HTML tags are stripped)
-- **Attachment Handling**: Optionally includes attachment information in message content
+- **Attachment Handling**: With `append_attachment=true` (the default), the text of attached files is
+  appended to the message content
 - **Reply Threading**: Supports crawling of reply messages with parent message context
 - **System Event Filtering**: Skips system event messages unless `ignore_system_events=false`
 
@@ -977,6 +978,14 @@ See the [Teams script key table](#teams) above for the full list of `message.*` 
 - **Team Communication Search**: Find conversations across teams and channels
 - **Knowledge Discovery**: Search team discussions for solutions and decisions
 - **Chat History Search**: Search through direct and group chat conversations
+
+#### Who can find the text of an attachment
+
+An attached file is read with the permission of the application, and its text becomes part of the
+message document, which has the roles of the channel or chat. The permissions of the file itself are
+not checked: a member of the channel or chat can find the text of a file which they cannot open, for
+example a link to a file shared with fewer people. If that matters in your tenant, set
+`append_attachment=false`.
 
 ### OneNote-Specific Parameters
 
