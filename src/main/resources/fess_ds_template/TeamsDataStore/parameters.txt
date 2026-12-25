@@ -1,0 +1,4 @@
+tenant=
+client_id=
+client_secret=
+default_permissions=

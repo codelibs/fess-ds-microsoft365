@@ -1,0 +1,6 @@
+title=notebook.name
+content=notebook.contents
+created=notebook.created
+last_modified=notebook.last_modified
+url=notebook.web_url
+role=notebook.roles

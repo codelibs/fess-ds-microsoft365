@@ -1,0 +1,6 @@
+title=doclib.name
+content=doclib.content
+created=doclib.created
+last_modified=doclib.modified
+url=doclib.url
+role=doclib.roles

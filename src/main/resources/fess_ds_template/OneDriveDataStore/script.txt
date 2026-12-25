@@ -1,0 +1,7 @@
+title=file.name
+content=file.description + "\n" + file.contents
+mimetype=file.mimetype
+created=file.created
+last_modified=file.last_modified
+url=file.web_url
+role=file.roles

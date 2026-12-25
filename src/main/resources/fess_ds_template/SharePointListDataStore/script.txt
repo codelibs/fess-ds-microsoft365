@@ -1,0 +1,6 @@
+title=item.title
+content=item.content
+created=item.created
+last_modified=item.modified
+url=item.url
+role=item.roles
