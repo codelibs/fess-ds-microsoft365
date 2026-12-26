@@ -1,0 +1,6 @@
+title=mail.title
+content=mail.from + "\n" + mail.to + "\n" + mail.cc + "\n" + mail.content
+created=mail.created_date_time
+last_modified=mail.last_modified_date_time
+url=mail.web_url
+role=mail.roles
