@@ -1787,6 +1787,31 @@ public class OneDriveDataStoreTest extends UnitDsTestCase {
         }
     }
 
+    /**
+     * A file Graph refuses for good, such as one flagged as malware, is not indexed and is recorded as a failure URL,
+     * but does not fail the crawl; 401, 408 and 429 are not such an answer.
+     */
+    @Test
+    public void test_storeData_refusedDownloadIsRecordedWithoutFailingTheCrawl() {
+        for (final int status : new int[] { 400, 403, 404, 401, 408, 429, 500 }) {
+            final CapturingFailureUrlService failureUrlService = CapturingFailureUrlService.empty();
+            final Microsoft365Client client = driveClient("item-1", "item-2");
+            when(client.getDriveContent("drive-1", "item-1")).thenThrow(new StatusApiException(status, "refused"));
+            when(client.getDriveContent("drive-1", "item-2")).thenAnswer(invocation -> new ByteArrayInputStream("text".getBytes()));
+            final List<Object> indexed = new ArrayList<>();
+
+            if (status == 400 || status == 403 || status == 404) {
+                crawlDrive(client, "false", indexed);
+            } else {
+                assertThrows(DataStoreException.class, () -> crawlDrive(client, "false", indexed));
+            }
+
+            assertEquals("status " + status, List.of("https://example.com/item-2"), indexed);
+            assertEquals("status " + status, 1, failureUrlService.getStoredFailures().size());
+            assertEquals("https://example.com/item-1", failureUrlService.getStoredFailures().get(0).url());
+        }
+    }
+
     /** A file whose text cannot be extracted is still indexed without content, as before. */
     @Test
     public void test_storeData_failedExtractionIsIndexedWithoutContent() {

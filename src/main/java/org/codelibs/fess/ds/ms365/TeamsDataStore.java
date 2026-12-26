@@ -29,6 +29,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
@@ -157,6 +158,9 @@ public class TeamsDataStore extends Microsoft365DataStore {
     private static final String PARENT = "parent";
     /** Key for the team object in the script map. */
     private static final String TEAM = "team";
+    /** Config map key for the number of messages whose attachments could not be downloaded. */
+    private static final String FAILED_DOWNLOAD_COUNT = "failed_download_count";
+
     /** Key for the channel object in the script map. */
     private static final String CHANNEL = "channel";
 
@@ -183,6 +187,8 @@ public class TeamsDataStore extends Microsoft365DataStore {
         // Parsed exactly here, once per crawl, so a bad range produces exactly one warning rather
         // than one per message.
         putDateRange(configMap, paramMap);
+        final AtomicInteger failedDownloadCount = new AtomicInteger();
+        configMap.put(FAILED_DOWNLOAD_COUNT, failedDownloadCount);
 
         if (logger.isDebugEnabled()) {
             logger.debug(
@@ -210,6 +216,12 @@ public class TeamsDataStore extends Microsoft365DataStore {
             shutdownExecutor(executorService, paramMap);
         } finally {
             executorService.shutdownNow();
+        }
+
+        // returning normally would let Fess remove the documents of these messages
+        if (failedDownloadCount.get() > 0) {
+            throw new DataStoreException(
+                    "Failed to download the attachments of " + failedDownloadCount.get() + " message(s). See the failure URLs.");
         }
     }
 
@@ -571,7 +583,7 @@ public class TeamsDataStore extends Microsoft365DataStore {
                                     map.put(CHANNEL, channel);
                                     map.put(PARENT, processedMessage);
                                 }, client);
-                    }, group.getId(), channel.getId(), (String) processedMessage.get(MESSAGE_ID));
+                    }, group.getId(), channel.getId(), message.getId());
                 }
             }, group.getId(), channel.getId());
         } catch (final Exception e) {
@@ -1154,6 +1166,9 @@ public class TeamsDataStore extends Microsoft365DataStore {
                 logger.debug("Successfully indexed chat message: {} (ID: {})", message.getWebUrl(), message.getId());
             }
         } catch (final CrawlingAccessException e) {
+            if (e instanceof ContentDownloadException) {
+                ((AtomicInteger) configMap.get(FAILED_DOWNLOAD_COUNT)).incrementAndGet();
+            }
             logger.warn("Crawling Access Exception for message: {} (ID: {})", message.getWebUrl(), message.getId(), e);
             handleCrawlingException(dataConfig, crawlerStatsHelper, statsKey, message.getWebUrl(), e);
         } catch (final Throwable t) {

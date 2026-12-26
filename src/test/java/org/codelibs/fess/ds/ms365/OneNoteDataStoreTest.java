@@ -2044,4 +2044,96 @@ public class OneNoteDataStoreTest extends UnitDsTestCase {
             executorService.shutdownNow();
         }
     }
+
+    /**
+     * A notebook whose content cannot be downloaded must not be indexed, and the crawl ends in failure after the
+     * other notebooks, so that Fess does not delete the old document.
+     */
+    @Test
+    public void test_storeData_failedContentDownloadFailsTheCrawlAfterTheOtherNotebooks() {
+        for (final String ignoreError : List.of("false", "true")) {
+            final CapturingFailureUrlService failureUrlService = CapturingFailureUrlService.empty();
+            final SystemHelper systemHelper = new SystemHelper();
+            ComponentUtil.register(systemHelper, "systemHelper");
+            final org.codelibs.fess.helper.CrawlerStatsHelper crawlerStatsHelper = new org.codelibs.fess.helper.CrawlerStatsHelper();
+            crawlerStatsHelper.init();
+            ComponentUtil.register(crawlerStatsHelper, "crawlerStatsHelper");
+            final TestablePermissionHelper permissionHelper = new TestablePermissionHelper();
+            permissionHelper.useSystemHelper(systemHelper);
+            ComponentUtil.register(permissionHelper, "permissionHelper");
+
+            final Microsoft365Client client = mock(Microsoft365Client.class);
+            final User user = new User();
+            user.setId("user-1");
+            user.setAssignedLicenses(List.of(new AssignedLicense()));
+            doAnswer(invocation -> {
+                final Consumer<User> consumer = invocation.getArgument(1);
+                consumer.accept(user);
+                return null;
+            }).when(client).getUsers(any(), any());
+            final NotebookCollectionResponse response = new NotebookCollectionResponse();
+            response.setValue(List.of(notebookOf("notebook-1"), notebookOf("notebook-2")));
+            when(client.getNotebookPage(NotebookScope.USER, "user-1")).thenReturn(response);
+            when(client.getNotebookContent(NotebookScope.USER, "user-1", "notebook-1"))
+                    .thenThrow(new ContentDownloadException(new IllegalStateException("broken")));
+            when(client.getNotebookContent(NotebookScope.USER, "user-1", "notebook-2")).thenReturn("content");
+
+            final OneNoteDataStore testDataStore = new OneNoteDataStore() {
+                @Override
+                protected Microsoft365Client createClient(final DataStoreParams paramMap) {
+                    return client;
+                }
+
+                @Override
+                protected Object convertValue(final String scriptType, final String template, final Map<String, Object> resultMap) {
+                    return ((Map<?, ?>) resultMap.get("notebook")).get("web_url");
+                }
+            };
+            final List<Object> indexed = new ArrayList<>();
+            final DataStoreParams paramMap = new DataStoreParams();
+            paramMap.put("site_note_crawler", "false");
+            paramMap.put("group_note_crawler", "false");
+            paramMap.put("ignore_error", ignoreError);
+
+            final DataStoreException e =
+                    assertThrows(DataStoreException.class, () -> testDataStore.storeData(new DataConfig(), new IndexUpdateCallback() {
+                        @Override
+                        public void store(final DataStoreParams params, final Map<String, Object> dataMap) {
+                            indexed.add(dataMap.get("url"));
+                        }
+
+                        @Override
+                        public long getDocumentSize() {
+                            return 0;
+                        }
+
+                        @Override
+                        public long getExecuteTime() {
+                            return 0;
+                        }
+
+                        @Override
+                        public void commit() {
+                            // do nothing
+                        }
+                    }, paramMap, new HashMap<>(Map.of("url", "notebook.web_url")), new HashMap<>()));
+
+            assertTrue(e.getMessage(), e.getMessage().contains("1 notebook(s)"));
+            assertEquals(List.of("https://example.com/notebook-2"), indexed);
+            assertEquals(1, failureUrlService.getStoredFailures().size());
+            assertEquals("https://example.com/notebook-1", failureUrlService.getStoredFailures().get(0).url());
+        }
+    }
+
+    private static Notebook notebookOf(final String id) {
+        final Notebook notebook = new Notebook();
+        notebook.setId(id);
+        notebook.setDisplayName(id);
+        final NotebookLinks links = new NotebookLinks();
+        final ExternalLink url = new ExternalLink();
+        url.setHref("https://example.com/" + id);
+        links.setOneNoteWebUrl(url);
+        notebook.setLinks(links);
+        return notebook;
+    }
 }

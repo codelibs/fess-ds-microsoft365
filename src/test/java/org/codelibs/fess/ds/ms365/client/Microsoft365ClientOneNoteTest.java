@@ -17,11 +17,14 @@ package org.codelibs.fess.ds.ms365.client;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import org.codelibs.fess.ds.ms365.ContentDownloadException;
 import org.codelibs.fess.ds.ms365.UnitDsTestCase;
 import org.codelibs.fess.entity.DataStoreParams;
 import org.codelibs.fess.util.ComponentUtil;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInfo;
+
+import com.microsoft.graph.models.ChatMessageAttachment;
 
 /**
  * Covers which Graph path each notebook scope resolves to.
@@ -251,6 +254,55 @@ public class Microsoft365ClientOneNoteTest extends UnitDsTestCase {
         try (Microsoft365Client client = new Microsoft365Client(dummyParams())) {
             assertThrows(IllegalArgumentException.class, () -> client.getNotebookPage(NotebookScope.SITE, null));
             assertThrows(IllegalArgumentException.class, () -> client.getNotebookPage(NotebookScope.GROUP, null));
+        }
+    }
+
+    /** A page which cannot be downloaded must not leave a notebook holding only its title. */
+    @Test
+    public void test_getNotebookContent_failedDownloadIsThrown() throws Exception {
+        final String sections = "{\"value\":[{\"id\":\"sec1\",\"displayName\":\"Section One\"}]}";
+        final String pages = "{\"value\":[{\"id\":\"page1\",\"title\":\"Page One\"}]}";
+        try (GraphMockServer mock = new GraphMockServer(); Microsoft365Client client = new Microsoft365Client(dummyParams())) {
+            client.client = mock.newGraphClient();
+
+            mock.enqueueJson(sections);
+            mock.enqueueJson(pages);
+            mock.enqueueStatus(500, null);
+            assertThrows(ContentDownloadException.class, () -> client.getNotebookContent(NotebookScope.SITE, "site-1", "nb1"));
+
+            mock.enqueueJson(sections);
+            mock.enqueueStatus(500, null);
+            assertThrows(ContentDownloadException.class, () -> client.getNotebookContent(NotebookScope.SITE, "site-1", "nb1"));
+
+            // a page which is gone is left out, as before
+            mock.enqueueJson(sections);
+            mock.enqueueJson(pages);
+            mock.enqueueStatus(404, null);
+            assertTrue("the title of the page is kept",
+                    client.getNotebookContent(NotebookScope.SITE, "site-1", "nb1").contains("Page One"));
+        }
+    }
+
+    @Test
+    public void test_getAttachmentContent_failedDownloadIsThrown() throws Exception {
+        final ChatMessageAttachment attachment = new ChatMessageAttachment();
+        attachment.setName("file.txt");
+        attachment.setContentUrl("https://example.sharepoint.com/file.txt");
+        try (GraphMockServer mock = new GraphMockServer(); Microsoft365Client client = new Microsoft365Client(dummyParams())) {
+            client.client = mock.newGraphClient();
+
+            for (final int status : new int[] { 401, 500 }) {
+                mock.enqueueStatus(status, null);
+                assertThrows(ContentDownloadException.class, () -> client.getAttachmentContent(attachment));
+            }
+            mock.enqueueBrokenContent("content which is cut off in the middle of the body");
+            assertThrows(ContentDownloadException.class, () -> client.getAttachmentContent(attachment));
+
+            // a deleted or unshared file: the message is indexed without its text, as before
+            for (final int status : new int[] { 400, 403, 404 }) {
+                mock.enqueueStatus(status, null);
+                assertEquals("", "", client.getAttachmentContent(attachment));
+            }
         }
     }
 }
