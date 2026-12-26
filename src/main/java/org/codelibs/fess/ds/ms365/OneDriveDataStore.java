@@ -29,6 +29,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -209,6 +210,9 @@ public class OneDriveDataStore extends Microsoft365DataStore {
     /** Key for whether any of the file's sensitivity labels applies encryption, in the script map. */
     protected static final String FILE_SENSITIVITY_LABEL_PROTECTED = "sensitivity_label_protected";
 
+    /** Config map key for the number of files whose content could not be downloaded. */
+    private static final String FAILED_DOWNLOAD_COUNT = "failed_download_count";
+
     /** The name of the extractor to use for file content. */
     protected String extractorName = "tikaExtractor";
 
@@ -235,6 +239,8 @@ public class OneDriveDataStore extends Microsoft365DataStore {
         configMap.put(URL_FILTER, getUrlFilter(paramMap));
         configMap.put(SENSITIVITY_LABEL_POLICY, getSensitivityLabelPolicy(paramMap));
         configMap.put(SENSITIVITY_LABEL_EXTENSIONS, getSensitivityLabelExtensions(paramMap));
+        final AtomicInteger failedDownloadCount = new AtomicInteger();
+        configMap.put(FAILED_DOWNLOAD_COUNT, failedDownloadCount);
         if (logger.isDebugEnabled()) {
             logger.debug(
                     "OneDrive crawling started with configuration - MaxSize: {}, IgnoreFolder: {}, IgnoreError: {}, MimeTypes: {}, Threads: {}, IgnoreSystemLists: {}, IgnoreSystemLibraries: {}",
@@ -324,6 +330,12 @@ public class OneDriveDataStore extends Microsoft365DataStore {
             shutdownExecutor(executorService, paramMap);
         } finally {
             executorService.shutdownNow();
+        }
+
+        // returning normally would let Fess remove the documents of these files
+        if (failedDownloadCount.get() > 0) {
+            throw new DataStoreException(
+                    "Failed to download the content of " + failedDownloadCount.get() + " file(s). See the failure URLs.");
         }
     }
 
@@ -805,6 +817,9 @@ public class OneDriveDataStore extends Microsoft365DataStore {
             callback.store(localParams, dataMap);
             crawlerStatsHelper.record(statsKey, StatsAction.FINISHED);
         } catch (final CrawlingAccessException e) {
+            if (e instanceof ContentDownloadException) {
+                ((AtomicInteger) configMap.get(FAILED_DOWNLOAD_COUNT)).incrementAndGet();
+            }
             logger.warn("Crawling Access Exception at : {}", item.getWebUrl(), e);
             handleCrawlingException(dataConfig, crawlerStatsHelper, statsKey, item.getWebUrl(), e);
         } catch (final Throwable t) {
@@ -1117,7 +1132,7 @@ public class OneDriveDataStore extends Microsoft365DataStore {
             final long maxContentLength, final boolean ignoreError) {
         // Only process real DriveItems with file content
         if (item.getFile() != null) {
-            try (final InputStream in = client.getDriveContent(driveId, item.getId())) {
+            try (final InputStream in = Microsoft365Client.download(() -> client.getDriveContent(driveId, item.getId()))) {
                 final ExtractData extractData = ComponentUtil.getExtractorFactory()
                         .builder(in, Collections.emptyMap())
                         .filename(item.getName())
@@ -1126,6 +1141,9 @@ public class OneDriveDataStore extends Microsoft365DataStore {
                         .extract();
 
                 return buildExtractedContent(extractData, item.getName());
+            } catch (final ContentDownloadException e) {
+                // empty content would replace the indexed one
+                throw e;
             } catch (final Exception e) {
                 if (!ignoreError && !ComponentUtil.getFessConfig().isCrawlerIgnoreContentException()) {
                     throw new DataStoreCrawlingException(item.getWebUrl(), "Failed to get contents: " + item.getName(), e);

@@ -659,7 +659,7 @@ at either setting.
 
 | DataStore | What `ignore_error=true` tolerates |
 |-----------|------------------------------------|
-| `OneDriveDataStore` | a failure extracting one file's content (the document is still indexed, without contents) |
+| `OneDriveDataStore` | a failure extracting one file's content (the document is still indexed, without contents). A file whose content cannot be downloaded is not indexed and makes the crawl fail at either setting (see [OneDrive Implementation Details](#onedrive-implementation-details)) |
 | `SharePointDocLibDataStore` | a site whose document libraries cannot be listed while every site is crawled (`site_id` unset); the crawl moves on to the next site. Nothing else: a document library that fails to process is recorded as a failure URL and skipped at either setting, and with `site_id` set a failure to read that site or list its libraries aborts the crawl at either setting |
 | `SharePointListDataStore` | a site that fails to process while every site is crawled (`site_id` unset), a list that fails to process while a site's lists are enumerated (`list_id` unset), and a failure re-reading a list item's fields (the item is still indexed, with the fields already in hand). A list item that fails to process is recorded as a failure URL and skipped at either setting |
 | `SharePointPageDataStore` | effectively nothing: a page that fails to process is recorded as a failure URL and skipped, and a failure to list a site's pages is logged at `WARN` and skipped, at either setting. A page whose content cannot be retrieved also makes the crawl fail after the other pages are processed, at either setting (see [SharePoint Pages](#sharepoint-pages)). With `site_id` set, a failure to read that site aborts the crawl at either setting |
@@ -1319,6 +1319,12 @@ OneDriveDataStore crawls files as follows.
 - **Exception Classification**: Differentiates between access exceptions and general exceptions for appropriate error handling
 - **Failure URL Tracking**: Failed items are recorded in Fess's failure URL list
 - **Logging**: Debug-level logging for crawling progress and troubleshooting
+
+**Failed content download**: When the content of a file cannot be downloaded, the file is not indexed and its
+URL is recorded in the failure URL list. The other files are indexed, and then the crawl ends in failure, so
+that Fess does not delete old documents and the document from an earlier crawl stays. While a file keeps
+failing, documents of files removed from Microsoft 365 are not deleted either; an `exclude_pattern` matching the
+failing file's URL takes it out of the crawl, and the next successful crawl then deletes its old document.
 
 **Content Metadata Extraction:**
 Scripts receive more than 30 `file.*` metadata fields per file:

@@ -20,12 +20,14 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.InputStream;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
+import org.codelibs.fess.ds.ms365.ContentDownloadException;
 import org.codelibs.fess.entity.DataStoreParams;
 import org.junit.jupiter.api.Test;
 
@@ -88,6 +90,26 @@ public class Microsoft365ClientMockTest {
 
             assertThrows(Exception.class, () -> client.getPageWithContent("site-1", "page-1"));
             assertEquals(1, mock.requestCount());
+        }
+    }
+
+    /** A download which breaks off must not be handed to an extractor as if it were the whole content. */
+    @Test
+    public void test_download_failsWhenTheContentIsNotReceivedCompletely() throws Exception {
+        try (GraphMockServer mock = new GraphMockServer(); Microsoft365Client client = new Microsoft365Client(dummyParams())) {
+            mock.enqueueContent("application/octet-stream", "complete content");
+            mock.enqueueBrokenContent("content which is cut off in the middle of the body");
+            mock.enqueueStatus(500, null);
+
+            client.client = mock.newGraphClient();
+
+            try (InputStream in = Microsoft365Client.download(() -> client.getDriveContent("drive-1", "item-1"))) {
+                assertEquals("complete content", new String(in.readAllBytes(), StandardCharsets.UTF_8));
+            }
+            assertThrows(ContentDownloadException.class,
+                    () -> Microsoft365Client.download(() -> client.getDriveContent("drive-1", "item-1")));
+            assertThrows(ContentDownloadException.class,
+                    () -> Microsoft365Client.download(() -> client.getDriveContent("drive-1", "item-1")));
         }
     }
 
