@@ -905,49 +905,26 @@ public class TeamsDataStoreTest extends UnitDsTestCase {
     }
 
     @Test
-    public void test_processChannelMessages_rethrowsByDefault() {
-        final Microsoft365Client client = mock(Microsoft365Client.class);
-        doThrow(new RuntimeException("channel unavailable")).when(client).getTeamMessages(any(), any(), eq("team-1"), eq("channel-1"));
+    public void test_processChannelMessages_failureIsCountedAtBothSettings() {
+        for (final boolean ignoreError : new boolean[] { false, true }) {
+            final CapturingFailureUrlService failureUrlService = CapturingFailureUrlService.empty();
+            final Microsoft365Client client = mock(Microsoft365Client.class);
+            doThrow(new RuntimeException("channel unavailable")).when(client).getTeamMessages(any(), any(), eq("team-1"), eq("channel-1"));
+            final Group group = new Group();
+            group.setId("team-1");
+            final Channel channel = new Channel();
+            channel.setId("channel-1");
+            final Map<String, Object> configMap = new HashMap<>();
+            configMap.put("ignore_replies", Boolean.FALSE);
+            configMap.put("ignore_error", ignoreError);
 
-        final Group group = new Group();
-        group.setId("team-1");
-        group.setDisplayName("Team One");
-        final Channel channel = new Channel();
-        channel.setId("channel-1");
-        channel.setDisplayName("General");
-
-        final Map<String, Object> configMap = new HashMap<>();
-        configMap.put("ignore_replies", Boolean.FALSE);
-        // "ignore_error" deliberately absent: an absent key must mean the default, false.
-
-        try {
             dataStore.processChannelMessages(new DataConfig(), null, new DataStoreParams(), new HashMap<>(), new HashMap<>(), configMap,
                     client, group, channel);
-            fail("a channel failure must abort the crawl when ignore_error is unset");
-        } catch (final DataStoreException e) {
-            assertTrue("expected the channel id in the message, got: " + e.getMessage(), e.getMessage().contains("channel-1"));
+
+            assertEquals(1, dataStore.getListingFailureCount(configMap).get());
+            assertEquals("https://graph.microsoft.com/v1.0/teams/team-1/channels/channel-1/messages",
+                    failureUrlService.getStoredFailures().get(0).url());
         }
-    }
-
-    @Test
-    public void test_processChannelMessages_ignoreErrorSuppressesChannelFailure() {
-        final Microsoft365Client client = mock(Microsoft365Client.class);
-        doThrow(new RuntimeException("channel unavailable")).when(client).getTeamMessages(any(), any(), eq("team-1"), eq("channel-1"));
-
-        final Group group = new Group();
-        group.setId("team-1");
-        group.setDisplayName("Team One");
-        final Channel channel = new Channel();
-        channel.setId("channel-1");
-        channel.setDisplayName("General");
-
-        final Map<String, Object> configMap = new HashMap<>();
-        configMap.put("ignore_replies", Boolean.FALSE);
-        configMap.put("ignore_error", Boolean.TRUE);
-
-        // Must return normally: with ignore_error=true the failed channel is skipped, not fatal.
-        dataStore.processChannelMessages(new DataConfig(), null, new DataStoreParams(), new HashMap<>(), new HashMap<>(), configMap, client,
-                group, channel);
     }
 
     /**
@@ -1904,5 +1881,52 @@ public class TeamsDataStoreTest extends UnitDsTestCase {
         attachment.setName(id + ".txt");
         message.setAttachments(new ArrayList<>(List.of(attachment)));
         return message;
+    }
+
+    /**
+     * When all teams are crawled, a team whose channels are not open to the application is left out, and one whose
+     * channels fail for now fails the crawl after the other teams. A team the client could not read does the same.
+     */
+    @Test
+    public void test_storeData_teamListingFailures() {
+        for (final int status : new int[] { 403, 500 }) {
+            final CapturingFailureUrlService failureUrlService = CapturingFailureUrlService.empty();
+            final Microsoft365Client client = mock(Microsoft365Client.class);
+            final Group first = new Group();
+            first.setId("team-1");
+            final Group second = new Group();
+            second.setId("team-2");
+            doAnswer(invocation -> {
+                final Consumer<Group> consumer = invocation.getArgument(1);
+                consumer.accept(first);
+                consumer.accept(second);
+                return null;
+            }).when(client).getTeams(any(), any());
+            final TestApiException failure = new TestApiException(status);
+            doThrow(failure).when(client).getChannels(any(), any(), eq("team-1"));
+            final TeamsDataStore testDataStore = new TeamsDataStore() {
+                @Override
+                protected Microsoft365Client createClient(final DataStoreParams paramMap) {
+                    return client;
+                }
+            };
+            final DataStoreParams paramMap = new DataStoreParams();
+            paramMap.put("ignore_error", "true");
+
+            if (status == 403) {
+                testDataStore.storeData(new DataConfig(), null, paramMap, new HashMap<>(), new HashMap<>());
+            } else {
+                assertThrows(DataStoreException.class,
+                        () -> testDataStore.storeData(new DataConfig(), null, paramMap, new HashMap<>(), new HashMap<>()));
+            }
+            verify(client).getChannels(any(), any(), eq("team-2"));
+            assertEquals("https://graph.microsoft.com/v1.0/teams/team-1/channels", failureUrlService.getStoredFailures().get(0).url());
+
+            when(client.getListingFailures())
+                    .thenReturn(List.of(new Microsoft365Client.ListingFailure("https://graph.microsoft.com/v1.0/groups/team-3",
+                            new IllegalStateException("network"))));
+            assertThrows(DataStoreException.class,
+                    () -> testDataStore.storeData(new DataConfig(), null, paramMap, new HashMap<>(), new HashMap<>()));
+        }
     }
 }

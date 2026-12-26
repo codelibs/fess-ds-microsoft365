@@ -30,6 +30,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -50,6 +51,7 @@ import org.codelibs.fess.crawler.helper.ContentLengthHelper;
 import org.codelibs.fess.ds.callback.IndexUpdateCallback;
 import org.codelibs.fess.ds.ms365.client.Microsoft365Client;
 import org.codelibs.fess.ds.ms365.client.Microsoft365Client.SensitivityLabelEntry;
+import org.codelibs.fess.ds.ms365.client.NextPageException;
 import org.codelibs.fess.entity.DataStoreParams;
 import org.codelibs.fess.exception.DataStoreCrawlingException;
 import org.codelibs.fess.exception.DataStoreException;
@@ -241,6 +243,7 @@ public class OneDriveDataStore extends Microsoft365DataStore {
         configMap.put(SENSITIVITY_LABEL_EXTENSIONS, getSensitivityLabelExtensions(paramMap));
         final AtomicInteger failedDownloadCount = new AtomicInteger();
         configMap.put(FAILED_DOWNLOAD_COUNT, failedDownloadCount);
+        final AtomicInteger listingFailureCount = getListingFailureCount(configMap);
         if (logger.isDebugEnabled()) {
             logger.debug(
                     "OneDrive crawling started with configuration - MaxSize: {}, IgnoreFolder: {}, IgnoreError: {}, MimeTypes: {}, Threads: {}, IgnoreSystemLists: {}, IgnoreSystemLibraries: {}",
@@ -324,6 +327,8 @@ public class OneDriveDataStore extends Microsoft365DataStore {
                 }
             }
 
+            handleListingFailures(dataConfig, client, getListingFailureCount(configMap));
+
             if (logger.isDebugEnabled()) {
                 logger.debug("Shutting down thread executor.");
             }
@@ -337,6 +342,7 @@ public class OneDriveDataStore extends Microsoft365DataStore {
             throw new DataStoreException(
                     "Failed to download the content of " + failedDownloadCount.get() + " file(s). See the failure URLs.");
         }
+        checkListingFailures(listingFailureCount);
     }
 
     /**
@@ -452,8 +458,11 @@ public class OneDriveDataStore extends Microsoft365DataStore {
 
         if (driveId != null) {
             final Drive drive = (Drive) configMap.get(DRIVE_INFO);
-            getDriveItemsInDrive(dataConfig, client, drive, item -> executorService.execute(() -> processDriveItem(dataConfig, callback,
-                    configMap, paramMap, scriptMap, defaultDataMap, client, drive, item, Collections.emptyList())));
+            // the drive named by drive_id is what was asked for, so it is not skipped
+            getDriveItemsInDrive(
+                    dataConfig, client, drive, item -> executorService.execute(() -> processDriveItem(dataConfig, callback, configMap,
+                            paramMap, scriptMap, defaultDataMap, client, drive, item, Collections.emptyList())),
+                    getListingFailureCount(configMap), true);
         } else {
             client.getSites(site -> {
                 if (logger.isDebugEnabled()) {
@@ -484,10 +493,12 @@ public class OneDriveDataStore extends Microsoft365DataStore {
                                 processDriveItem(dataConfig, callback, configMap, paramMap, scriptMap, defaultDataMap, client, drive, item,
                                         Collections.emptyList());
                             });
-                        });
+                        }, getListingFailureCount(configMap), false);
                     });
-                } catch (final ApiException e) {
+                } catch (final Exception e) {
                     logger.warn("Failed to process drive for site: {} (ID: {})", site.getName(), site.getId(), e);
+                    handleListingFailure(dataConfig, getListingFailureCount(configMap),
+                            getListingUrl(site.getWebUrl(), "sites/" + site.getId() + "/drives"), e, false);
                 }
             });
         }
@@ -551,13 +562,14 @@ public class OneDriveDataStore extends Microsoft365DataStore {
                         processDriveItem(dataConfig, callback, configMap, paramMap, scriptMap, defaultDataMap, client, userDrive, item,
                                 getUserRoles(user));
                     });
-                });
+                }, getListingFailureCount(configMap), false);
 
                 if (logger.isDebugEnabled()) {
                     logger.debug("Successfully initiated processing for user {}'s drive", displayName);
                 }
-            } catch (final ApiException e) {
+            } catch (final Exception e) {
                 logger.warn("Failed to process drive for user: {} (ID: {})", displayName, userId, e);
+                handleDriveFailure(dataConfig, configMap, getListingUrl(null, "users/" + userId + "/drive"), e);
             }
         });
     }
@@ -606,15 +618,28 @@ public class OneDriveDataStore extends Microsoft365DataStore {
                         processDriveItem(dataConfig, callback, configMap, paramMap, scriptMap, defaultDataMap, client, groupDrive, item,
                                 getGroupRoles(group));
                     });
-                });
+                }, getListingFailureCount(configMap), false);
 
                 if (logger.isDebugEnabled()) {
                     logger.debug("Successfully initiated processing for group {}'s drive", displayName);
                 }
-            } catch (final ApiException e) {
+            } catch (final Exception e) {
                 logger.warn("Failed to process drive for group: {} (ID: {})", displayName, groupId, e);
+                handleDriveFailure(dataConfig, configMap, getListingUrl(null, "groups/" + groupId + "/drive"), e);
             }
         });
+    }
+
+    /**
+     * Records a user's or group's drive which could not be resolved. Graph answers 400 for a user without a
+     * SharePoint plan ("Unable to retrieve user's mysite URL."), so that answer does not fail the crawl here.
+     */
+    private void handleDriveFailure(final DataConfig dataConfig, final Map<String, Object> configMap, final String url, final Exception e) {
+        if (e instanceof final ApiException apiException && apiException.getResponseStatusCode() == 400) {
+            ComponentUtil.getComponent(FailureUrlService.class).store(dataConfig, e.getClass().getCanonicalName(), url, e);
+            return;
+        }
+        handleListingFailure(dataConfig, getListingFailureCount(configMap), url, e, false);
     }
 
     /**
@@ -1211,25 +1236,32 @@ public class OneDriveDataStore extends Microsoft365DataStore {
     }
 
     /**
-     * Gets the drive items in a drive.
+     * Passes every item of a drive to {@code consumer}, folders before their contents. A listing which fails is
+     * recorded as a failure URL and counted, and the other folders are still listed.
      *
-     * <p>A failure of the first listing of the drive is logged at {@code ERROR} and recorded as a
-     * failure URL against the drive, and the crawl goes on with the next drive. A drive that
-     * cannot be listed yields no documents at all, so it must not look like a clean crawl.</p>
-     *
-     * @param dataConfig The data configuration the failure is recorded against.
+     * @param dataConfig The data configuration.
      * @param client The Microsoft365Client.
      * @param drive The drive.
      * @param consumer The consumer to process each drive item.
+     * @param listingFailureCount The number of failed listings, which fail the crawl.
+     * @param required true if the data config names this drive, so that it may not be skipped.
      */
     protected void getDriveItemsInDrive(final DataConfig dataConfig, final Microsoft365Client client, final Drive drive,
-            final Consumer<DriveItem> consumer) {
+            final Consumer<DriveItem> consumer, final AtomicInteger listingFailureCount, final boolean required) {
+        final String driveUrl = StringUtil.isNotBlank(drive.getWebUrl()) ? drive.getWebUrl() : drive.getId();
         try {
-            getDriveItemChildren(client, drive.getId(), consumer, null);
-        } catch (final ApiException e) {
-            final String failureUrl = StringUtil.isNotBlank(drive.getWebUrl()) ? drive.getWebUrl() : drive.getId();
-            logger.error("Failed to list the root of the drive - Drive: {}, Status: {}", drive.getId(), e.getResponseStatusCode(), e);
-            ComponentUtil.getComponent(FailureUrlService.class).store(dataConfig, e.getClass().getCanonicalName(), failureUrl, e);
+            getDriveItemChildren(client, drive.getId(), consumer, null, (folder, e) -> {
+                // a folder is never what was asked for, but a page which is missing always leaves a partial listing
+                final String url = folder != null && StringUtil.isNotBlank(folder.getWebUrl()) ? folder.getWebUrl() : driveUrl;
+                handleListingFailure(dataConfig, listingFailureCount, url, e, e instanceof NextPageException);
+            });
+        } catch (final Exception e) {
+            if (required || !isSkippableListingError(e)) {
+                logger.error("Failed to list the root of the drive - Drive: {}", drive.getId(), e);
+            } else {
+                logger.warn("Skipping a drive whose root cannot be listed - Drive: {}", drive.getId(), e);
+            }
+            handleListingFailure(dataConfig, listingFailureCount, driveUrl, e, required);
         }
     }
 
@@ -1240,10 +1272,11 @@ public class OneDriveDataStore extends Microsoft365DataStore {
      * @param driveId The drive ID.
      * @param consumer The consumer to process each drive item.
      * @param item The drive item, or {@code null} for the root of the drive.
-     * @throws ApiException if the first listing of the drive fails with anything but a 404
+     * @param onFailure Receives a folder (null for the root) whose listing failed, and why.
+     * @throws RuntimeException if the first listing of the root fails
      */
     protected void getDriveItemChildren(final Microsoft365Client client, final String driveId, final Consumer<DriveItem> consumer,
-            final DriveItem item) {
+            final DriveItem item, final BiConsumer<DriveItem, Exception> onFailure) {
         if (logger.isDebugEnabled()) {
             if (item != null) {
                 logger.debug("Processing drive item - Name: {}, Type: {}, URL: {}", item.getName(),
@@ -1252,49 +1285,45 @@ public class OneDriveDataStore extends Microsoft365DataStore {
                 logger.debug("Processing root drive items for drive: {}", driveId);
             }
         }
+        if (item != null) {
+            consumer.accept(item);
+            if (item.getFolder() == null) {
+                return;
+            }
+        }
         DriveItemCollectionResponse response;
         try {
-            if (item != null) {
-                consumer.accept(item);
-                if (item.getFolder() == null) {
-                    return;
-                }
-            }
             response = client.getDriveItemPage(driveId, item != null ? item.getId() : null);
-
-            // Handle pagination with odata.nextLink
-            while (response != null && response.getValue() != null) {
-                response.getValue().forEach(child -> getDriveItemChildren(client, driveId, consumer, child));
-
-                // Check if there's a next page
-                if (response.getOdataNextLink() == null || response.getOdataNextLink().isEmpty()) {
-                    // No more pages, exit loop
-                    break;
-                }
-                // Request the next page using a helper method in Microsoft365Client
-                final String itemIdToUse = item != null ? item.getId() : "root";
-                try {
-                    response = client.getDriveItemsByNextLink(driveId, itemIdToUse, response.getOdataNextLink());
-                    if (logger.isDebugEnabled()) {
-                        logger.debug("Retrieved next page of drive items for drive: {}, item: {}", driveId, itemIdToUse);
-                    }
-                } catch (final Exception e) {
-                    logger.warn("Failed to get next page of drive items for drive: {}, item: {} - {}", driveId, itemIdToUse,
-                            e.getMessage());
-                    break;
-                }
-            }
-        } catch (final ApiException e) {
-            if (e.getResponseStatusCode() == 404) {
-                if (logger.isDebugEnabled()) {
-                    logger.debug("Drive item not found (404) - Drive: {}, Item: {}", driveId, item != null ? item.getName() : "root", e);
-                }
-            } else if (item == null) {
-                // the first listing of the drive: reported by getDriveItemsInDrive
+        } catch (final Exception e) {
+            if (item == null) {
+                // reported by getDriveItemsInDrive
                 throw e;
-            } else {
-                logger.warn("Failed to access drive item - Drive: {}, Item: {}, Status: {}", driveId,
-                        item != null ? item.getName() : "root", e.getResponseStatusCode(), e);
+            }
+            logger.warn("Failed to access drive item - Drive: {}, Item: {}", driveId, item.getName(), e);
+            onFailure.accept(item, e);
+            return;
+        }
+
+        // Handle pagination with odata.nextLink
+        while (response != null && response.getValue() != null) {
+            response.getValue().forEach(child -> getDriveItemChildren(client, driveId, consumer, child, onFailure));
+
+            // Check if there's a next page
+            if (response.getOdataNextLink() == null || response.getOdataNextLink().isEmpty()) {
+                // No more pages, exit loop
+                break;
+            }
+            // Request the next page using a helper method in Microsoft365Client
+            final String itemIdToUse = item != null ? item.getId() : "root";
+            try {
+                response = client.getDriveItemsByNextLink(driveId, itemIdToUse, response.getOdataNextLink());
+                if (logger.isDebugEnabled()) {
+                    logger.debug("Retrieved next page of drive items for drive: {}, item: {}", driveId, itemIdToUse);
+                }
+            } catch (final NextPageException e) {
+                logger.warn("Failed to get next page of drive items for drive: {}, item: {}", driveId, itemIdToUse, e);
+                onFailure.accept(item, e);
+                break;
             }
         }
     }

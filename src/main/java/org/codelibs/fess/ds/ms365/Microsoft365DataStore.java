@@ -63,6 +63,7 @@ import com.microsoft.graph.models.Permission;
 import com.microsoft.graph.models.PermissionCollectionResponse;
 import com.microsoft.graph.models.SharePointIdentitySet;
 import com.microsoft.graph.models.User;
+import com.microsoft.kiota.ApiException;
 
 /**
  * This is an abstract base class for Microsoft 365 data stores.
@@ -76,6 +77,9 @@ public abstract class Microsoft365DataStore extends AbstractDataStore {
     // Common parameter constants
     /** Parameter name for ignoring errors. */
     protected static final String IGNORE_ERROR = "ignore_error";
+
+    /** Config map key for the number of listings which failed. */
+    private static final String LISTING_FAILURE_COUNT = "listing_failure_count";
     /** Parameter name for ignoring system document libraries. */
     protected static final String IGNORE_SYSTEM_LIBRARIES = "ignore_system_libraries";
     /** Parameter name for ignoring system lists. */
@@ -994,6 +998,85 @@ public abstract class Microsoft365DataStore extends AbstractDataStore {
         final FailureUrlService failureUrlService = ComponentUtil.getComponent(FailureUrlService.class);
         failureUrlService.store(dataConfig, t.getClass().getCanonicalName(), failureUrl, t);
         crawlerStatsHelper.record(statsKey, StatsAction.EXCEPTION);
+    }
+
+    /**
+     * Gets the number of listings of this crawl which failed, creating it on first use.
+     *
+     * @param configMap the configuration map of the crawl
+     * @return the counter
+     */
+    protected AtomicInteger getListingFailureCount(final Map<String, Object> configMap) {
+        return (AtomicInteger) configMap.computeIfAbsent(LISTING_FAILURE_COUNT, k -> new AtomicInteger());
+    }
+
+    /**
+     * Whether a single container - one drive, site, list, team or channel - whose listing failed with {@code e} is
+     * left out without failing the crawl, because it is gone, locked or not open to the application.
+     *
+     * @param e why the listing failed
+     * @return true for HTTP 403, 404 and 423 on the first page of the listing
+     */
+    protected boolean isSkippableListingError(final Exception e) {
+        if (e instanceof final ApiException apiException) {
+            final int status = apiException.getResponseStatusCode();
+            return status == 403 || status == 404 || status == 423;
+        }
+        return false;
+    }
+
+    /**
+     * Records a listing which failed as a failure URL, and counts it unless it is to be skipped.
+     *
+     * @param dataConfig the data configuration
+     * @param failureCount the number of failed listings, which fail the crawl
+     * @param url what names the listing in the failure URL list
+     * @param e why the listing failed
+     * @param required true if the data config names this listing, so that it may not be skipped
+     */
+    protected void handleListingFailure(final DataConfig dataConfig, final AtomicInteger failureCount, final String url, final Exception e,
+            final boolean required) {
+        ComponentUtil.getComponent(FailureUrlService.class).store(dataConfig, e.getClass().getCanonicalName(), url, e);
+        if (required || !isSkippableListingError(e)) {
+            failureCount.incrementAndGet();
+        }
+    }
+
+    /**
+     * Records the listings the client had to leave out.
+     *
+     * @param dataConfig the data configuration
+     * @param client the client of the crawl
+     * @param failureCount the number of failed listings
+     */
+    protected void handleListingFailures(final DataConfig dataConfig, final Microsoft365Client client, final AtomicInteger failureCount) {
+        client.getListingFailures().forEach(failure -> {
+            logger.warn("Failed to list {}.", failure.url(), failure.cause());
+            handleListingFailure(dataConfig, failureCount, failure.url(), failure.cause(), false);
+        });
+    }
+
+    /**
+     * Fails the crawl if a listing failed: returning normally would let Fess remove the documents which were not listed.
+     *
+     * @param failureCount the number of failed listings
+     * @throws DataStoreException if a listing failed
+     */
+    protected void checkListingFailures(final AtomicInteger failureCount) {
+        if (failureCount.get() > 0) {
+            throw new DataStoreException("Failed to read " + failureCount.get() + " listing(s). See the failure URLs.");
+        }
+    }
+
+    /**
+     * Gets what names a listing in the failure URL list.
+     *
+     * @param webUrl the web URL of the listed container, which may be null
+     * @param graphPath the Graph path of the listing, used without a web URL
+     * @return the URL
+     */
+    protected String getListingUrl(final String webUrl, final String graphPath) {
+        return StringUtil.isNotBlank(webUrl) ? webUrl : "https://graph.microsoft.com/v1.0/" + graphPath;
     }
 
     /**

@@ -401,4 +401,46 @@ public class Microsoft365ClientMockTest {
         user.setId(id);
         return user;
     }
+
+    @Test
+    public void test_getSiteChildren_recordsAListingFailureButDoesNotSwallowTheConsumer() throws Exception {
+        try (GraphMockServer mock = new GraphMockServer(); Microsoft365Client client = new Microsoft365Client(dummyParams())) {
+            client.client = mock.newGraphClient();
+            final String children = "{\"value\":[{\"id\":\"child-1\"}],\"@odata.nextLink\":\"" + mock.url("/next") + "\"}";
+
+            mock.enqueueJson(children);
+            org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, () -> client.getSiteChildren("parent", site -> {
+                throw new IllegalStateException("consumer");
+            }));
+            assertEquals(0, client.getListingFailures().size());
+
+            mock.enqueueStatus(500, null);
+            client.getSiteChildren("parent", site -> {});
+            assertEquals(1, client.getListingFailures().size());
+
+            // the second page fails
+            mock.enqueueJson(children);
+            mock.enqueueJson("{\"value\":[]}");
+            mock.enqueueStatus(404, null);
+            client.getSiteChildren("parent", site -> {});
+            assertEquals(2, client.getListingFailures().size());
+            org.junit.jupiter.api.Assertions.assertInstanceOf(NextPageException.class, client.getListingFailures().get(1).cause(),
+                    "a later page is not to be skipped");
+        }
+    }
+
+    @Test
+    public void test_getSitePages_failureIsThrown() throws Exception {
+        try (GraphMockServer mock = new GraphMockServer(); Microsoft365Client client = new Microsoft365Client(dummyParams())) {
+            client.client = mock.newGraphClient();
+
+            mock.enqueueStatus(500, null);
+            org.junit.jupiter.api.Assertions.assertThrows(com.microsoft.kiota.ApiException.class,
+                    () -> client.getSitePages("site-1", page -> {}));
+
+            mock.enqueueJson("{\"value\":[],\"@odata.nextLink\":\"" + mock.url("/next") + "\"}");
+            mock.enqueueStatus(404, null);
+            org.junit.jupiter.api.Assertions.assertThrows(NextPageException.class, () -> client.getSitePages("site-1", page -> {}));
+        }
+    }
 }

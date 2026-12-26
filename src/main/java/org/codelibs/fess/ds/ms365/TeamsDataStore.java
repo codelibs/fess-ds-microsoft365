@@ -189,6 +189,7 @@ public class TeamsDataStore extends Microsoft365DataStore {
         putDateRange(configMap, paramMap);
         final AtomicInteger failedDownloadCount = new AtomicInteger();
         configMap.put(FAILED_DOWNLOAD_COUNT, failedDownloadCount);
+        final AtomicInteger listingFailureCount = getListingFailureCount(configMap);
 
         if (logger.isDebugEnabled()) {
             logger.debug(
@@ -204,6 +205,7 @@ public class TeamsDataStore extends Microsoft365DataStore {
                 logger.debug("Starting Teams messages processing");
             }
             processTeamMessages(dataConfig, callback, paramMap, scriptMap, defaultDataMap, configMap, executorService, client);
+            handleListingFailures(dataConfig, client, listingFailureCount);
 
             if (logger.isDebugEnabled()) {
                 logger.debug("Starting Chat messages processing");
@@ -223,6 +225,7 @@ public class TeamsDataStore extends Microsoft365DataStore {
             throw new DataStoreException(
                     "Failed to download the attachments of " + failedDownloadCount.get() + " message(s). See the failure URLs.");
         }
+        checkListingFailures(listingFailureCount);
     }
 
     /**
@@ -316,6 +319,8 @@ public class TeamsDataStore extends Microsoft365DataStore {
                     throw new DataStoreException("Failed to process chat: " + chatId, e);
                 }
                 logger.warn("Failed to process chat: {}. Skipping it because {} is enabled.", chatId, IGNORE_ERROR, e);
+                handleListingFailure(dataConfig, getListingFailureCount(configMap), getListingUrl(null, "chats/" + chatId + "/messages"), e,
+                        true);
             }
         } else if (logger.isDebugEnabled()) {
             logger.debug("No specific chat ID configured - skipping chat message processing");
@@ -400,6 +405,8 @@ public class TeamsDataStore extends Microsoft365DataStore {
                     throw new DataStoreException("Could not find a team: " + teamId);
                 }
                 logger.warn("Could not find a team: {}. Skipping it because {} is enabled.", teamId, IGNORE_ERROR);
+                handleListingFailure(dataConfig, getListingFailureCount(configMap), getListingUrl(null, "teams/" + teamId),
+                        new DataStoreException("Could not find a team: " + teamId), true);
                 return;
             }
 
@@ -428,6 +435,9 @@ public class TeamsDataStore extends Microsoft365DataStore {
                     }
                     logger.warn("Could not find a channel: {} in team: {}. Skipping it because {} is enabled.", channelId, teamId,
                             IGNORE_ERROR);
+                    handleListingFailure(dataConfig, getListingFailureCount(configMap),
+                            getListingUrl(null, "teams/" + teamId + "/channels/" + channelId),
+                            new DataStoreException("Could not find a channel: " + channelId), true);
                     return;
                 }
 
@@ -451,6 +461,8 @@ public class TeamsDataStore extends Microsoft365DataStore {
                     }
                     logger.warn("Failed to access channels for team: {} (Display Name: {}). Skipping it because {} is enabled.", teamId,
                             g.getDisplayName(), IGNORE_ERROR, e);
+                    handleListingFailure(dataConfig, getListingFailureCount(configMap),
+                            getListingUrl(null, "teams/" + teamId + "/channels"), e, true);
                 }
             }
         } else {
@@ -503,6 +515,8 @@ public class TeamsDataStore extends Microsoft365DataStore {
                         logger.warn("Failed to access channels for team: {} (Display Name: {}). Skipping this team. {}", g.getId(),
                                 g.getDisplayName(), e.getMessage());
                     }
+                    handleListingFailure(dataConfig, getListingFailureCount(configMap),
+                            getListingUrl(null, "teams/" + g.getId() + "/channels"), e, false);
                 }
             });
         }
@@ -589,9 +603,10 @@ public class TeamsDataStore extends Microsoft365DataStore {
         } catch (final Exception e) {
             logger.warn("Failed to process channel: {} (Display Name: {}) in team: {}", channel.getId(), channel.getDisplayName(),
                     group.getDisplayName(), e);
-            if (!Boolean.TRUE.equals(configMap.get(IGNORE_ERROR))) {
-                throw new DataStoreException("Failed to process channel: " + channel.getId(), e);
-            }
+            // the roles are resolved with the first message, so without them nothing of the channel was read
+            handleListingFailure(dataConfig, getListingFailureCount(configMap),
+                    getListingUrl(channel.getWebUrl(), "teams/" + group.getId() + "/channels/" + channel.getId() + "/messages"), e,
+                    StringUtil.isNotBlank((String) configMap.get(CHANNEL_ID)) || channelRolesHolder.get() != null);
         }
     }
 

@@ -15,6 +15,7 @@
  */
 package org.codelibs.fess.ds.ms365;
 
+import static org.mockito.Mockito.verify;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -1189,9 +1190,9 @@ public class OneNoteDataStoreTest extends UnitDsTestCase {
             }
         };
 
-        // Must return normally: storeData catches only InterruptedException, so if the
-        // getSites failure escaped storeSiteNotes uncaught, this call would throw instead.
-        testDataStore.storeData(new DataConfig(), null, new DataStoreParams(), new HashMap<>(), new HashMap<>());
+        // the crawl fails, but only after the user and group notebooks
+        assertThrows(DataStoreException.class,
+                () -> testDataStore.storeData(new DataConfig(), null, new DataStoreParams(), new HashMap<>(), new HashMap<>()));
 
         // storeUsersNotes and storeGroupsNotes must have run (reached the client) despite the
         // site notebook failure.
@@ -1904,13 +1905,11 @@ public class OneNoteDataStoreTest extends UnitDsTestCase {
     }
 
     /**
-     * {@code ignore_error=true} is the operator asking for failures to be skipped, so the app-only
-     * rejection must be logged and skipped rather than aborting -- the counterpart to
-     * {@link #test_getNotebooks_appOnlyRejectionAbortsTheCrawl}. Either half regressing (always
-     * throwing, or never throwing) fails exactly one of the two.
+     * With {@code ignore_error=true} the app-only rejection does not abort the crawl: it is left to the caller, which
+     * records it, goes on, and ends the crawl in failure.
      */
     @Test
-    public void test_getNotebooks_appOnlyRejectionIsSkippedWhenIgnoreErrorIsOn() {
+    public void test_getNotebooks_appOnlyRejectionIsLeftToTheCallerWhenIgnoreErrorIsOn() {
         final Microsoft365Client client = mock(Microsoft365Client.class);
         when(client.isDelegatedAuth()).thenReturn(false);
         when(client.getNotebookPage(NotebookScope.GROUP, "group-1"))
@@ -1920,8 +1919,8 @@ public class OneNoteDataStoreTest extends UnitDsTestCase {
         params.put("ignore_error", "true");
 
         final OneNoteDataStore dataStore = new OneNoteDataStore();
-        // Must return normally rather than throw.
-        dataStore.getNotebooks(client, params, NotebookScope.GROUP, "group-1", notebook -> {});
+        assertThrows(StatusApiException.class,
+                () -> dataStore.getNotebooks(client, params, NotebookScope.GROUP, "group-1", notebook -> {}));
     }
 
     /**
@@ -2152,5 +2151,55 @@ public class OneNoteDataStoreTest extends UnitDsTestCase {
         dataStore.getNotebooks(client, new DataStoreParams(), NotebookScope.GROUP, "group-1", notebook -> ids.add(notebook.getId()));
 
         assertEquals(List.of("notebook-1", "notebook-2"), ids);
+    }
+
+    /**
+     * An owner whose notebooks are not open to the account is skipped; one which fails for now, or a 401, fails the
+     * crawl after the other owners.
+     */
+    @Test
+    public void test_storeData_notebookListingFailures() {
+        for (final int status : new int[] { 403, 401, 500 }) {
+            registerPermissionHelper();
+            final CapturingFailureUrlService failureUrlService = CapturingFailureUrlService.empty();
+            final Microsoft365Client client = mock(Microsoft365Client.class);
+            doAnswer(invocation -> {
+                final Consumer<User> consumer = invocation.getArgument(1);
+                for (final String id : new String[] { "user-1", "user-2" }) {
+                    final User user = new User();
+                    user.setId(id);
+                    user.setAssignedLicenses(List.of(new AssignedLicense()));
+                    consumer.accept(user);
+                }
+                return null;
+            }).when(client).getUsers(any(), any());
+            when(client.getNotebookPage(NotebookScope.USER, "user-1")).thenThrow(new StatusApiException(status, "failed"));
+            final OneNoteDataStore testDataStore = new OneNoteDataStore() {
+                @Override
+                protected Microsoft365Client createClient(final DataStoreParams paramMap) {
+                    return client;
+                }
+
+                @Override
+                protected List<String> getUserRoles(final User user) {
+                    return Collections.emptyList();
+                }
+            };
+            final DataStoreParams paramMap = new DataStoreParams();
+            paramMap.put("site_note_crawler", "false");
+            paramMap.put("group_note_crawler", "false");
+            paramMap.put("ignore_error", "true");
+
+            if (status == 403) {
+                testDataStore.storeData(new DataConfig(), null, paramMap, new HashMap<>(), new HashMap<>());
+                assertEquals(0, failureUrlService.getStoredFailures().size());
+            } else {
+                assertThrows(DataStoreException.class,
+                        () -> testDataStore.storeData(new DataConfig(), null, paramMap, new HashMap<>(), new HashMap<>()));
+                assertEquals("https://graph.microsoft.com/v1.0/users/user-1/onenote/notebooks",
+                        failureUrlService.getStoredFailures().get(0).url());
+            }
+            verify(client).getNotebookPage(NotebookScope.USER, "user-2");
+        }
     }
 }

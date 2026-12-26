@@ -21,6 +21,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
@@ -112,6 +113,7 @@ public class SharePointDocLibDataStore extends Microsoft365DataStore {
         }
 
         final ReportingExecutor executorService = newFixedThreadPool(Integer.parseInt(paramMap.getAsString(NUMBER_OF_THREADS, "1")));
+        final AtomicInteger listingFailureCount = getListingFailureCount(configMap);
         try (final Microsoft365Client client = createClient(paramMap)) {
             final String siteId = getSiteId(paramMap);
             if (StringUtil.isNotBlank(siteId)) {
@@ -154,7 +156,9 @@ public class SharePointDocLibDataStore extends Microsoft365DataStore {
                         } catch (final Exception e) {
                             logger.warn("Failed to process document libraries in site: {} (ID: {})", site.getDisplayName(), site.getId(),
                                     e);
-                            if (!isIgnoreError(paramMap)) {
+                            handleListingFailure(dataConfig, listingFailureCount,
+                                    getListingUrl(site.getWebUrl(), "sites/" + site.getId() + "/drives"), e, false);
+                            if (!isSkippableListingError(e) && !isIgnoreError(paramMap)) {
                                 throw new DataStoreCrawlingException(site.getDisplayName(),
                                         "Failed to process document libraries in site: " + site.getDisplayName(), e);
                             }
@@ -164,6 +168,7 @@ public class SharePointDocLibDataStore extends Microsoft365DataStore {
                     }
                 });
             }
+            handleListingFailures(dataConfig, client, listingFailureCount);
             if (logger.isDebugEnabled()) {
                 logger.debug("Shutting down thread executor.");
             }
@@ -171,6 +176,7 @@ public class SharePointDocLibDataStore extends Microsoft365DataStore {
         } finally {
             executorService.shutdownNow();
         }
+        checkListingFailures(listingFailureCount);
     }
 
     /**
