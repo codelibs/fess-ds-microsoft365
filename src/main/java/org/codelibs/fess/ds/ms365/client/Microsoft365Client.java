@@ -2321,29 +2321,17 @@ public class Microsoft365Client implements Closeable {
     /**
      * Retrieves a specific page with full content including canvasLayout.
      *
+     * <p>A failed request is thrown to the caller: the page without its canvas layout is not a substitute.</p>
+     *
      * @param siteId The ID of the SharePoint site
      * @param pageId The ID of the page
-     * @return BaseSitePage with full content
+     * @return BaseSitePage with full content; the canvasLayout is null when the page has none
      */
     public BaseSitePage getPageWithContent(final String siteId, final String pageId) {
-        try {
-            // Retrieve page with expanded canvasLayout
-            return client.sites().bySiteId(siteId).pages().byBaseSitePageId(pageId).graphSitePage().get(requestConfiguration -> {
-                requestConfiguration.queryParameters.expand = new String[] { "canvasLayout" };
-            });
-        } catch (final Exception e) {
-            logger.warn("Failed to get page content for page: {} in site: {} - {}", pageId, siteId, e.getMessage());
-            if (logger.isDebugEnabled()) {
-                logger.debug("Exception details for getPageWithContent:", e);
-            }
-            // Fall back to basic page info without content
-            try {
-                return client.sites().bySiteId(siteId).pages().byBaseSitePageId(pageId).graphSitePage().get();
-            } catch (final Exception ex) {
-                logger.error("Failed to get basic page info for page: {} in site: {} - {}", pageId, siteId, ex.getMessage());
-                throw new RuntimeException("Unable to retrieve page: " + pageId, ex);
-            }
-        }
+        // Retrieve page with expanded canvasLayout
+        return client.sites().bySiteId(siteId).pages().byBaseSitePageId(pageId).graphSitePage().get(requestConfiguration -> {
+            requestConfiguration.queryParameters.expand = new String[] { "canvasLayout" };
+        });
     }
 
     /**

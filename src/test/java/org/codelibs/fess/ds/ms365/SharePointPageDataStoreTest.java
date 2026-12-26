@@ -16,6 +16,11 @@
 package org.codelibs.fess.ds.ms365;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInfo;
@@ -28,6 +33,7 @@ import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
 import org.apache.logging.log4j.LogManager;
@@ -963,6 +969,101 @@ public class SharePointPageDataStoreTest extends UnitDsTestCase {
             assertEquals("the page's ACL must hold default_permissions first, then the data config's own roles",
                     List.of(permissionHelper.encode("{role}admin"), "1config-role"), roles);
         }
+    }
+
+    /**
+     * Fess deletes the documents a crawl did not index again only when the crawl returns normally,
+     * so a page whose content could not be fetched has to fail the crawl: otherwise the document of
+     * an earlier crawl is removed. The other pages are still indexed, and {@code ignore_error} does
+     * not turn the failure into a successful crawl.
+     */
+    @Test
+    public void test_storeData_failedPageContentFailsTheCrawlAfterTheOtherPages() {
+        for (final String ignoreError : List.of("false", "true")) {
+            final CapturingFailureUrlService failureUrlService = CapturingFailureUrlService.empty();
+            final Microsoft365Client client = pagesClient("page-1", "page-2");
+            when(client.getPageWithContent("site-1", "page-1")).thenThrow(new IllegalStateException("content request failed"));
+            when(client.getPageWithContent("site-1", "page-2")).thenReturn(createSitePage("page-2", "Page 2"));
+            final TestCallback callback = new TestCallback();
+
+            final DataStoreException e = assertThrows(DataStoreException.class, () -> crawlSite(client, ignoreError, callback));
+
+            assertTrue(e.getMessage(), e.getMessage().contains("1 page(s)"));
+            assertEquals("only the page whose content was fetched is indexed", 1, callback.getCount());
+            assertEquals(pageWebUrl("page-2"), callback.getLastDataMap().get("url"));
+            assertEquals(1, failureUrlService.getStoredFailures().size());
+            assertEquals(pageWebUrl("page-1"), failureUrlService.getStoredFailures().get(0).url());
+        }
+    }
+
+    /** A successful request for a page without a canvas layout is not a failure. */
+    @Test
+    public void test_storeData_pageWithoutCanvasLayoutIsIndexed() {
+        final CapturingFailureUrlService failureUrlService = CapturingFailureUrlService.empty();
+        final Microsoft365Client client = pagesClient("page-1");
+        when(client.getPageWithContent("site-1", "page-1")).thenReturn(createSitePage("page-1", "Page 1"));
+        final TestCallback callback = new TestCallback();
+
+        crawlSite(client, "false", callback);
+
+        assertEquals(1, callback.getCount());
+        assertEquals(pageWebUrl("page-1"), callback.getLastDataMap().get("url"));
+        assertTrue(failureUrlService.getStoredFailures().isEmpty());
+    }
+
+    private static String pageWebUrl(final String pageId) {
+        return "https://example.sharepoint.com/sites/site-1/SitePages/" + pageId + ".aspx";
+    }
+
+    /** A client for one site, {@code site-1}, that lists the given pages. */
+    private Microsoft365Client pagesClient(final String... pageIds) {
+        final Microsoft365Client client = mock(Microsoft365Client.class);
+        final Site site = new Site();
+        site.setId("site-1");
+        site.setDisplayName("Site");
+        site.setWebUrl("https://example.sharepoint.com/sites/site-1");
+        when(client.getSite("site-1")).thenReturn(site);
+        doAnswer(invocation -> {
+            final Consumer<BaseSitePage> consumer = invocation.getArgument(1);
+            for (final String pageId : pageIds) {
+                final SitePage page = createSitePage(pageId, pageId);
+                page.setWebUrl(pageWebUrl(pageId));
+                consumer.accept(page);
+            }
+            return null;
+        }).when(client).getSitePages(eq("site-1"), any());
+        return client;
+    }
+
+    private void crawlSite(final Microsoft365Client client, final String ignoreError, final TestCallback callback) {
+        final org.codelibs.fess.helper.SystemHelper systemHelper = new org.codelibs.fess.helper.SystemHelper();
+        ComponentUtil.register(systemHelper, "systemHelper");
+        final org.codelibs.fess.helper.CrawlerStatsHelper crawlerStatsHelper = new org.codelibs.fess.helper.CrawlerStatsHelper();
+        crawlerStatsHelper.init();
+        ComponentUtil.register(crawlerStatsHelper, "crawlerStatsHelper");
+        final TestablePermissionHelper permissionHelper = new TestablePermissionHelper();
+        permissionHelper.useSystemHelper(systemHelper);
+        ComponentUtil.register(permissionHelper, "permissionHelper");
+
+        final SharePointPageDataStore testDataStore = new SharePointPageDataStore() {
+            @Override
+            protected Microsoft365Client createClient(final DataStoreParams paramMap) {
+                return client;
+            }
+
+            @Override
+            protected Object convertValue(final String scriptType, final String template, final Map<String, Object> resultMap) {
+                return ((Map<?, ?>) resultMap.get(PAGE)).get(PAGE_URL);
+            }
+        };
+
+        final DataStoreParams paramMap = new DataStoreParams();
+        paramMap.put("site_id", "site-1");
+        paramMap.put("ignore_error", ignoreError);
+        final Map<String, String> scriptMap = new HashMap<>();
+        scriptMap.put("url", "page.url");
+
+        testDataStore.storeData(new DataConfig(), callback, paramMap, scriptMap, new HashMap<>());
     }
 
     @Test

@@ -523,6 +523,12 @@ role=page.roles
   the page: news posts are crawled as pages of their own, and events are list items
   (SharePointListDataStore)
 
+**Failed content retrieval**: When the content of a page cannot be retrieved, the page is not indexed and its
+URL is recorded in the failure URL list. The other pages are indexed, and then the crawl ends in failure, so
+that Fess does not delete old documents and the document from an earlier crawl stays. While a page keeps
+failing, documents of pages removed from SharePoint are not deleted either; an `exclude_pattern` matching the
+failing page's URL takes it out of the crawl, and the next successful crawl then deletes its old document.
+
 **Page Types**: The plugin classifies each page from the `promotionKind` and `pageLayout` properties Microsoft Graph returns for it:
 - `news`: a news post (`promotionKind` is `newsPost`)
 - `article`: any other page with the article layout (`pageLayout` is `article`)
@@ -656,7 +662,7 @@ at either setting.
 | `OneDriveDataStore` | a failure extracting one file's content (the document is still indexed, without contents) |
 | `SharePointDocLibDataStore` | a site whose document libraries cannot be listed while every site is crawled (`site_id` unset); the crawl moves on to the next site. Nothing else: a document library that fails to process is recorded as a failure URL and skipped at either setting, and with `site_id` set a failure to read that site or list its libraries aborts the crawl at either setting |
 | `SharePointListDataStore` | a site that fails to process while every site is crawled (`site_id` unset), a list that fails to process while a site's lists are enumerated (`list_id` unset), and a failure re-reading a list item's fields (the item is still indexed, with the fields already in hand). A list item that fails to process is recorded as a failure URL and skipped at either setting |
-| `SharePointPageDataStore` | effectively nothing: a page that fails to process is recorded as a failure URL and skipped, and a failure to list a site's pages is logged at `WARN` and skipped, at either setting. With `site_id` set, a failure to read that site aborts the crawl at either setting |
+| `SharePointPageDataStore` | effectively nothing: a page that fails to process is recorded as a failure URL and skipped, and a failure to list a site's pages is logged at `WARN` and skipped, at either setting. A page whose content cannot be retrieved also makes the crawl fail after the other pages are processed, at either setting (see [SharePoint Pages](#sharepoint-pages)). With `site_id` set, a failure to read that site aborts the crawl at either setting |
 | `OneNoteDataStore` | Microsoft Graph refusing the configured credentials (HTTP 401) while listing a site's, user's or group's notebooks. Every other listing failure - 403, 404, a server error - skips that one owner at either setting, logged at `WARN` (at `debug` for a user's 404, see "404 Visibility" below), because under delegated authentication "this owner is not visible to the signed-in account" is the normal case rather than a fault |
 | `TeamsDataStore` | an unresolvable `team_id`, an unresolvable `channel_id`, a failure listing an explicitly configured team's channels, a failure fetching a channel's messages, and a failure processing a configured `chat_id` |
 
