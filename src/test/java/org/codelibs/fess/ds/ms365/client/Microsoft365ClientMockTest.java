@@ -17,6 +17,7 @@ package org.codelibs.fess.ds.ms365.client;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.URLDecoder;
@@ -69,6 +70,24 @@ public class Microsoft365ClientMockTest {
             assertEquals(2, mock.requestCount());
             assertTrue(mock.takePath().startsWith("/users"));
             assertEquals("/users?$skiptoken=PAGE2", mock.takePath());
+        }
+    }
+
+    /**
+     * A page whose canvas layout cannot be fetched must not come back without it: the caller would
+     * index an almost empty body over the document of an earlier crawl.
+     */
+    @Test
+    public void test_getPageWithContent_failedContentRequestIsNotReplacedByThePageWithoutContent() throws Exception {
+        try (GraphMockServer mock = new GraphMockServer(); Microsoft365Client client = new Microsoft365Client(dummyParams())) {
+            mock.enqueueStatus(500, null);
+            // what a second request without $expand would be answered with
+            mock.enqueueJson("{\"id\":\"page-1\",\"title\":\"Page\"}");
+
+            client.client = mock.newGraphClient();
+
+            assertThrows(Exception.class, () -> client.getPageWithContent("site-1", "page-1"));
+            assertEquals(1, mock.requestCount());
         }
     }
 

@@ -21,6 +21,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -34,6 +35,7 @@ import org.codelibs.fess.ds.callback.IndexUpdateCallback;
 import org.codelibs.fess.ds.ms365.client.Microsoft365Client;
 import org.codelibs.fess.entity.DataStoreParams;
 import org.codelibs.fess.exception.DataStoreCrawlingException;
+import org.codelibs.fess.exception.DataStoreException;
 import org.codelibs.fess.helper.CrawlerStatsHelper;
 import org.codelibs.fess.helper.CrawlerStatsHelper.StatsAction;
 import org.codelibs.fess.helper.CrawlerStatsHelper.StatsKeyObject;
@@ -104,6 +106,9 @@ public class SharePointPageDataStore extends Microsoft365DataStore {
     /** Field mapping for page promotion state */
     protected static final String PAGE_PROMOTION_STATE = "promotion_state";
 
+    /** Config map key for the number of pages whose content could not be retrieved. */
+    private static final String FAILED_PAGE_COUNT = "failed_page_count";
+
     /**
      * Default constructor for SharePointPageDataStore.
      */
@@ -122,6 +127,8 @@ public class SharePointPageDataStore extends Microsoft365DataStore {
         final Map<String, Object> configMap = new LinkedHashMap<>();
         configMap.put(IGNORE_ERROR, isIgnoreError(paramMap));
         configMap.put(IGNORE_SYSTEM_PAGES, isIgnoreSystemPages(paramMap));
+        final AtomicInteger failedPageCount = new AtomicInteger();
+        configMap.put(FAILED_PAGE_COUNT, failedPageCount);
 
         // Compile include_pattern/exclude_pattern once, before any site is contacted, so a
         // malformed one fails the crawl here instead of being reported once per site -- or, worse,
@@ -189,6 +196,11 @@ public class SharePointPageDataStore extends Microsoft365DataStore {
             shutdownExecutor(executorService, paramMap);
         } finally {
             executorService.shutdownNow();
+        }
+
+        // returning normally would let Fess remove the documents of these pages
+        if (failedPageCount.get() > 0) {
+            throw new DataStoreException("Failed to retrieve the content of " + failedPageCount.get() + " page(s). See the failure URLs.");
         }
     }
 
@@ -275,7 +287,13 @@ public class SharePointPageDataStore extends Microsoft365DataStore {
             final Map<String, Object> siteMap = new HashMap<>();
 
             // Get page with full content (including canvasLayout)
-            final BaseSitePage fullPage = client.getPageWithContent(site.getId(), page.getId());
+            final BaseSitePage fullPage;
+            try {
+                fullPage = client.getPageWithContent(site.getId(), page.getId());
+            } catch (final Exception e) {
+                ((AtomicInteger) configMap.get(FAILED_PAGE_COUNT)).incrementAndGet();
+                throw e;
+            }
 
             // Add site-specific fields
             siteMap.put(PAGE_SITE_NAME, site.getDisplayName());
