@@ -4,7 +4,7 @@
 [![Maven Repository](https://img.shields.io/badge/Maven-maven.codelibs.org-blue)](https://maven.codelibs.org/release/org/codelibs/fess/fess-ds-microsoft365/)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
 
-A Fess data store plugin that indexes Microsoft 365 content - OneDrive, OneNote, Teams, SharePoint Document Libraries, SharePoint Lists and SharePoint Pages - through the Microsoft Graph API.
+A Fess data store plugin that indexes Microsoft 365 content - OneDrive, OneNote, Teams, SharePoint Document Libraries, SharePoint Lists, SharePoint Pages and Outlook mail - through the Microsoft Graph API.
 
 > **Upgrading from an earlier version?** See [UPGRADING.md](UPGRADING.md).
 
@@ -21,6 +21,7 @@ This plugin extends [Fess](https://fess.codelibs.org/) to index Microsoft 365 co
 - **SharePoint Document Libraries**: Document library metadata (each library is one document; its files are not indexed by this data store)
 - **SharePoint Lists**: List items, with every field Graph returns available to scripts
 - **SharePoint Pages**: Site pages and news posts, with the text of their web parts
+- **Outlook mail** (Experimental): The message bodies of the mailboxes you name
 
 ### Security
 - **Role-based Access Control**: Documents are indexed with Fess roles
@@ -100,6 +101,7 @@ Each DataStore requires specific Microsoft Graph API permissions. Grant only the
 | SharePointDocLibDataStore | Sites.Read.All, User.Read.All, Group.Read.All | - |
 | SharePointListDataStore | Sites.Read.All (*7) | - |
 | SharePointPageDataStore | Sites.Read.All (*7) | - |
+| OutlookDataStore | User.Read.All, Mail.Read (*10) | - |
 
 `User.Read.All` and `Group.Read.All` are unconditional for OneDriveDataStore and
 SharePointDocLibDataStore: every drive-item ACL entry resolves its grantee's UPN or group name via
@@ -141,6 +143,12 @@ nothing.
   `SensitivityLabel.Read`. Without it, labels are reported by ID only and only their own ID and `*`
   rules can match them - see
   [Sensitivity labels](#sensitivity-labels).
+- (*10) `Mail.Read` can be limited to the mailboxes you crawl: instead of consenting it in Microsoft
+  Entra ID, assign the Exchange Online RBAC role `Application Mail.Read` to the app with a management
+  scope that holds those mailboxes - see
+  [Role Based Access Control for Applications](https://learn.microsoft.com/en-us/exchange/permissions-exo/application-rbac).
+  Do not also consent `Mail.Read` in Entra ID: the two grants add up, so the app could read every
+  mailbox. `Mail.ReadBasic` does not return message bodies.
 
 **Subsites:** when a DataStore enumerates every site, it also follows `GET /sites/{site-id}/sites`
 recursively to discover every child site under a parent site. This applies to OneDriveDataStore (in
@@ -184,6 +192,7 @@ permissions it took to crawl it:
 | SharePointPageDataStore | `default_permissions` only |
 | OneNoteDataStore | User/group notebooks: a role synthesized from the owner's id, plus `default_permissions`. Site notebooks: `default_permissions` only |
 | TeamsDataStore | Channel or chat membership plus `default_permissions` |
+| OutlookDataStore | The mailbox's own account, plus `default_permissions` - see [Who can read a message](#who-can-read-a-message) |
 
 **Every row above also carries the data config's own Permissions field**, on top of what the row
 names. That is the field on the Fess data config itself, which is a separate setting from the
@@ -267,7 +276,7 @@ their crawls tenant-wide.
 
 ## Data Store Types
 
-The plugin provides six data stores, selected by handler name:
+The plugin provides seven data stores, selected by handler name:
 
 | Handler Name | Service | Content Types | Use Cases |
 |------------|---------|---------------|----------|
@@ -277,6 +286,7 @@ The plugin provides six data stores, selected by handler name:
 | `SharePointDocLibDataStore` | SharePoint | Document Libraries (metadata only) | Document library discovery and metadata search |
 | `SharePointListDataStore` | SharePoint | Lists, List Items, Custom Fields | Structured data search, business process content |
 | `SharePointPageDataStore` | SharePoint | Modern Site Pages and News Posts (classic wiki pages are not indexed) | Web content search, intranet portal search |
+| `OutlookDataStore` (Experimental) | Outlook mail | Message bodies | Searching one's own mail or a shared mailbox |
 
 ### Configuration in Fess Admin UI
 
@@ -520,6 +530,33 @@ role=page.roles
 
 > **Upgrading from 15.8.x?** Page types and web-part text change for pages already in the index; see [UPGRADING.md](UPGRADING.md#sharepoint-pages-home-pages-are-now-typed-page) and [UPGRADING.md](UPGRADING.md#sharepoint-pages-standard-web-part-text).
 
+#### Outlook Mail
+
+```
+title=mail.title
+content=mail.from + "\n" + mail.to + "\n" + mail.cc + "\n" + mail.content
+created=mail.created_date_time
+last_modified=mail.last_modified_date_time
+url=mail.web_url
+role=mail.roles
+```
+
+| Key | Value |
+| --- | --- |
+| mail.title | The subject. |
+| mail.content | The body as text. |
+| mail.from | The sender, as `Name <address>`. |
+| mail.to | The recipients, comma-separated. |
+| mail.cc | The Cc recipients, comma-separated. Bcc is not read. |
+| mail.mailbox | The user principal name of the mailbox. |
+| mail.id | The message ID. |
+| mail.web_url | A link which opens the message in Outlook on the web. |
+| mail.roles | The roles the message is indexed with - see [Who can read a message](#who-can-read-a-message). |
+| mail.received_date_time | When the message was received. |
+| mail.sent_date_time | When the message was sent. |
+| mail.created_date_time | When the message was created. |
+| mail.last_modified_date_time | When the message was last changed. |
+
 ## Configuration Reference
 
 ### Authentication Parameters (Required)
@@ -610,7 +647,7 @@ themselves or hand it to Fess's `UrlFilter`.
 
 #### `ignore_error` scope differs by DataStore
 
-`ignore_error` defaults to **`false`** in all six DataStores. It is not a blanket "keep going"
+`ignore_error` defaults to **`false`** in all six DataStores which read it. It is not a blanket "keep going"
 switch: each DataStore relaxes a specific, fixed set of failures, and the rest behave the same way
 at either setting.
 
@@ -1544,6 +1581,65 @@ list - then use that literal string as the filter value.
 
 **Content Processing**: Pages are fetched with their canvas layout expanded, and the text of their web parts is extracted as plain text.
 
+### Outlook Mail Parameters
+
+`OutlookDataStore` is new and **Experimental**. Please try it, and report problems or request features in
+[Issues](https://github.com/codelibs/fess-ds-microsoft365/issues).
+
+| Parameter | Description | Default | Notes |
+| --- | --- | --- | --- |
+| `mailboxes` | The mailboxes to crawl: user principal names or object IDs, comma-separated | - (required) | There is no "all mailboxes" setting |
+| `default_permissions` | Roles added to every message of this data config | - | Everyone named here can read **every** mailbox of the config |
+
+It also needs `tenant`, `client_id` and `client_secret`; `username`/`password` are refused. The proxy,
+timeout and retry parameters and `additionally_allowed_tenants` apply. `number_of_threads`,
+`ignore_error`, `include_pattern`, `exclude_pattern` and `permission_failure_policy` do not: mailboxes are
+read one at a time.
+
+#### Who can read a message
+
+Every message is indexed with the roles of:
+
+- the account of its mailbox (its object ID and its user principal name; a user who signs in to Fess
+  under another name, for example an Active Directory short name, does not match),
+- `default_permissions`, and
+- the Permissions field of the data config.
+
+Delegates, members and folder sharing are not read from Microsoft 365.
+
+- **Remove `{role}guest` from the Permissions field**, which the data store screen fills in. With a guest
+  role in Permissions or `default_permissions` the crawl stops with an error before it reads anything.
+- **Personal mailboxes**: leave Permissions and `default_permissions` empty, so that only the owner finds
+  the messages.
+- **A shared mailbox**: give it a data config of its own and name its readers in Permissions. Its own
+  account gets a role like any mailbox; with sign-in blocked for that account, as Microsoft recommends for
+  shared mailboxes, nobody has that role.
+- Everyone in Permissions or `default_permissions` can read every mailbox of the config, so do not mix
+  personal and shared mailboxes in one config.
+
+#### What is read
+
+All mail folders of each mailbox, except drafts and the messages directly in Junk Email or Deleted Items.
+Messages in subfolders of those two folders **are** indexed. The same message in two mailboxes is two
+documents, each with its own readers.
+
+#### Limits
+
+- There is no date limit and no incremental crawl: every run reads and indexes every message, and changes
+  and deletions show up at the next run. To have a date limit, request it in Issues.
+- A crawl in which a mailbox or a message fails ends with an error, records a failure URL and deletes no
+  old documents. While something keeps failing, deleted mail, removed mailboxes and **removed readers stay
+  searchable** until one crawl succeeds: fix the entry or remove it.
+- Readers are those of the last successful crawl. A user principal name which is later given to another
+  person matches the old documents until then.
+- A message which is moved or deleted while its mailbox is being listed can make another one be missed
+  until the next run.
+- Only the message body is indexed, not attachments. Encrypted or rights-protected mail may have no
+  readable text.
+- Calendars, contacts, Microsoft 365 group mailboxes and archive mailboxes are not crawled.
+- `keep_expires_docs` is `false` unless you set it, so that documents with outdated roles are removed by
+  the next successful crawl.
+
 ## Development
 
 ### Tech Stack
@@ -1568,6 +1664,7 @@ src/
 │   ├── SharePointDocLibDataStore.java    # SharePoint doc libs
 │   ├── SharePointListDataStore.java      # SharePoint lists
 │   ├── SharePointPageDataStore.java      # SharePoint pages
+│   ├── OutlookDataStore.java             # Outlook mail
 │   └── client/
 │       └── Microsoft365Client.java       # Graph API wrapper
 ├── main/resources/

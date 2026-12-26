@@ -20,4 +20,7 @@
     <component name="sharePointPageDataStore" class="org.codelibs.fess.ds.ms365.SharePointPageDataStore">
         <postConstruct name="register"></postConstruct>
     </component>
+    <component name="outlookDataStore" class="org.codelibs.fess.ds.ms365.OutlookDataStore">
+        <postConstruct name="register"></postConstruct>
+    </component>
 </components>

@@ -81,6 +81,9 @@ import com.microsoft.graph.models.GroupCollectionResponse;
 import com.microsoft.graph.models.ListCollectionResponse;
 import com.microsoft.graph.models.ListItem;
 import com.microsoft.graph.models.ListItemCollectionResponse;
+import com.microsoft.graph.models.MailFolder;
+import com.microsoft.graph.models.Message;
+import com.microsoft.graph.models.MessageCollectionResponse;
 import com.microsoft.graph.models.NotebookCollectionResponse;
 import com.microsoft.graph.models.OnenotePage;
 import com.microsoft.graph.models.OnenotePageCollectionResponse;
@@ -99,6 +102,7 @@ import com.microsoft.graph.models.User;
 import com.microsoft.graph.models.UserCollectionResponse;
 import com.microsoft.graph.serviceclient.GraphServiceClient;
 import com.microsoft.kiota.ApiException;
+import com.microsoft.kiota.RequestHeaders;
 import com.microsoft.kiota.RequestInformation;
 import com.microsoft.kiota.RequestOption;
 import com.microsoft.kiota.ResponseHeaders;
@@ -1979,6 +1983,51 @@ public class Microsoft365Client implements Closeable {
             logger.warn("Failed to get chat messages for chat: {}", chatId, e);
             throw e;
         }
+    }
+
+    /**
+     * Retrieves a mail folder of a user.
+     *
+     * @param userId The ID of the user.
+     * @param folderName The ID or well-known name of the folder, for example {@code junkemail}.
+     * @return The folder.
+     */
+    public MailFolder getMailFolder(final String userId, final String folderName) {
+        return client.users().byUserId(userId).mailFolders().byMailFolderId(folderName).get(requestConfiguration -> {
+            addMailPreferences(requestConfiguration.headers);
+        });
+    }
+
+    /**
+     * Retrieves the messages in all mail folders of a user, oldest first.
+     *
+     * @param userId The ID of the user.
+     * @param consumer A consumer to process each Message object.
+     */
+    public void getMessages(final String userId, final Consumer<Message> consumer) {
+        final MessageCollectionResponse response = client.users().byUserId(userId).messages().get(requestConfiguration -> {
+            requestConfiguration.queryParameters.select = new String[] { "id", "subject", "from", "toRecipients", "ccRecipients", "body",
+                    "parentFolderId", "isDraft", "webLink", "receivedDateTime", "sentDateTime", "createdDateTime", "lastModifiedDateTime" };
+            requestConfiguration.queryParameters.orderby = new String[] { "receivedDateTime asc" };
+            // a page carries the bodies, and a large one can time out
+            requestConfiguration.queryParameters.top = 50;
+            addMailPreferences(requestConfiguration.headers);
+        });
+
+        paginate(response, MessageCollectionResponse::getValue,
+                nextLink -> client.users()
+                        .byUserId(userId)
+                        .messages()
+                        .withUrl(nextLink)
+                        .get(requestConfiguration -> addMailPreferences(requestConfiguration.headers)),
+                consumer::accept);
+    }
+
+    /** The headers are not part of a next link, so every request of the mail crawl needs them. */
+    private static void addMailPreferences(final RequestHeaders headers) {
+        // an ID which does not change when the message is moved to another folder
+        headers.add("Prefer", "IdType=\"ImmutableId\"");
+        headers.add("Prefer", "outlook.body-content-type=\"text\"");
     }
 
     /**
