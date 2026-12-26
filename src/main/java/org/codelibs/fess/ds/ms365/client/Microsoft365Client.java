@@ -1154,6 +1154,24 @@ public class Microsoft365Client implements Closeable {
     }
 
     /**
+     * Retrieves the next page of notebooks of the given owner.
+     *
+     * @param scope which Graph root the notebooks live under
+     * @param ownerId the user, site or group id; null means the signed-in user, and is only valid for {@link NotebookScope#USER}
+     * @param nextLink the {@code @odata.nextLink} of the previous page
+     * @return a NotebookCollectionResponse containing the notebooks.
+     */
+    public NotebookCollectionResponse getNotebookPageByNextLink(final NotebookScope scope, final String ownerId, final String nextLink) {
+        requireOwnerId(scope, ownerId);
+        return switch (scope) {
+        case SITE -> client.sites().bySiteId(ownerId).onenote().notebooks().withUrl(nextLink).get();
+        case GROUP -> client.groups().byGroupId(ownerId).onenote().notebooks().withUrl(nextLink).get();
+        case USER -> ownerId != null ? client.users().byUserId(ownerId).onenote().notebooks().withUrl(nextLink).get()
+                : client.me().onenote().notebooks().withUrl(nextLink).get();
+        };
+    }
+
+    /**
      * Retrieves all sections within a notebook.
      *
      * @param scope which Graph root the notebook lives under
