@@ -28,6 +28,7 @@ import static org.mockito.Mockito.when;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInfo;
 
+import com.microsoft.kiota.ApiException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -775,13 +776,23 @@ public class SharePointDocLibDataStoreTest extends UnitDsTestCase {
                 () -> crawlTwoSitesWhereTheFirstCannotBeListed(new DataStoreParams(), crawledAtDefault));
         assertEquals("the default must abort before reaching the second site", List.of(), crawledAtDefault);
 
+        // a site which is not open to the application is left out of a successful crawl
+        final ApiException forbidden = new TestApiException(403);
+        final List<String> crawledWhenForbidden = Collections.synchronizedList(new ArrayList<>());
+        firstSiteFailure = forbidden;
+        crawlTwoSitesWhereTheFirstCannotBeListed(new DataStoreParams(), crawledWhenForbidden);
+        assertEquals(List.of("https://contoso.sharepoint.com/sites/second/Shared%20Documents"), crawledWhenForbidden);
+        firstSiteFailure = new IllegalStateException("the first site's document libraries cannot be listed");
+
         final DataStoreParams paramMap = new DataStoreParams();
         paramMap.put("ignore_error", "true");
         final List<String> crawledWhenIgnored = Collections.synchronizedList(new ArrayList<>());
-        crawlTwoSitesWhereTheFirstCannotBeListed(paramMap, crawledWhenIgnored);
-        assertEquals("ignore_error=true must skip the first site and crawl the second",
+        assertThrows(DataStoreException.class, () -> crawlTwoSitesWhereTheFirstCannotBeListed(paramMap, crawledWhenIgnored));
+        assertEquals("ignore_error=true must skip the first site and crawl the second before the crawl fails",
                 List.of("https://contoso.sharepoint.com/sites/second/Shared%20Documents"), crawledWhenIgnored);
     }
+
+    private RuntimeException firstSiteFailure = new IllegalStateException("the first site's document libraries cannot be listed");
 
     private void crawlTwoSitesWhereTheFirstCannotBeListed(final DataStoreParams paramMap, final List<String> crawled) {
         final Site first = new Site();
@@ -809,7 +820,7 @@ public class SharePointDocLibDataStoreTest extends UnitDsTestCase {
             protected void getSiteDrives(final Microsoft365Client c, final String siteId, final boolean includeSystem,
                     final Consumer<Drive> consumer) {
                 if ("first".equals(siteId)) {
-                    throw new IllegalStateException("the first site's document libraries cannot be listed");
+                    throw firstSiteFailure;
                 }
                 final Drive drive = new Drive();
                 drive.setId("drive-2");

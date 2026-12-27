@@ -141,6 +141,7 @@ public class SharePointPageDataStore extends Microsoft365DataStore {
         }
 
         final ReportingExecutor executorService = newFixedThreadPool(Integer.parseInt(paramMap.getAsString(NUMBER_OF_THREADS, "1")));
+        final AtomicInteger listingFailureCount = getListingFailureCount(configMap);
         try (final Microsoft365Client client = createClient(paramMap)) {
             final String siteId = getSiteId(paramMap);
             if (StringUtil.isNotBlank(siteId)) {
@@ -190,6 +191,7 @@ public class SharePointPageDataStore extends Microsoft365DataStore {
                     }
                 });
             }
+            handleListingFailures(dataConfig, client, listingFailureCount);
             if (logger.isDebugEnabled()) {
                 logger.debug("Shutting down thread executor.");
             }
@@ -202,6 +204,7 @@ public class SharePointPageDataStore extends Microsoft365DataStore {
         if (failedPageCount.get() > 0) {
             throw new DataStoreException("Failed to retrieve the content of " + failedPageCount.get() + " page(s). See the failure URLs.");
         }
+        checkListingFailures(listingFailureCount);
     }
 
     /**
@@ -228,23 +231,29 @@ public class SharePointPageDataStore extends Microsoft365DataStore {
         final Pattern includePattern = getPattern(paramMap, INCLUDE_PATTERN);
         final Pattern excludePattern = getPattern(paramMap, EXCLUDE_PATTERN);
 
-        client.getSitePages(site.getId(), page -> {
-            if (isTargetPage(paramMap, page, includePattern, excludePattern)) {
-                executorService.execute(() -> {
-                    try {
-                        processPage(dataConfig, callback, configMap, paramMap, scriptMap, defaultDataMap, client, site, page);
-                    } catch (final Exception e) {
-                        if (!isIgnoreError(paramMap)) {
-                            throw new DataStoreCrawlingException(page.getTitle(),
-                                    "Failed to process page: " + page.getTitle() + " in site: " + site.getDisplayName(), e);
+        try {
+            client.getSitePages(site.getId(), page -> {
+                if (isTargetPage(paramMap, page, includePattern, excludePattern)) {
+                    executorService.execute(() -> {
+                        try {
+                            processPage(dataConfig, callback, configMap, paramMap, scriptMap, defaultDataMap, client, site, page);
+                        } catch (final Exception e) {
+                            if (!isIgnoreError(paramMap)) {
+                                throw new DataStoreCrawlingException(page.getTitle(),
+                                        "Failed to process page: " + page.getTitle() + " in site: " + site.getDisplayName(), e);
+                            }
+                            logger.warn("Failed to process page: {} in site: {}", page.getTitle(), site.getDisplayName(), e);
                         }
-                        logger.warn("Failed to process page: {} in site: {}", page.getTitle(), site.getDisplayName(), e);
-                    }
-                });
-            } else if (logger.isDebugEnabled()) {
-                logger.debug("Skipping page: {} - Does not match filter criteria", page.getTitle());
-            }
-        });
+                    });
+                } else if (logger.isDebugEnabled()) {
+                    logger.debug("Skipping page: {} - Does not match filter criteria", page.getTitle());
+                }
+            });
+        } catch (final Exception e) {
+            logger.warn("Failed to get pages for site: {} (ID: {})", site.getDisplayName(), site.getId(), e);
+            handleListingFailure(dataConfig, getListingFailureCount(configMap),
+                    getListingUrl(site.getWebUrl(), "sites/" + site.getId() + "/pages"), e, StringUtil.isNotBlank(getSiteId(paramMap)));
+        }
     }
 
     /**

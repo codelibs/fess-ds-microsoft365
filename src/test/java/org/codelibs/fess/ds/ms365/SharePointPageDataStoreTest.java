@@ -15,6 +15,8 @@
  */
 package org.codelibs.fess.ds.ms365;
 
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.doThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -1167,6 +1169,52 @@ public class SharePointPageDataStoreTest extends UnitDsTestCase {
 
         public Map<String, Object> getLastDataMap() {
             return lastDataMap;
+        }
+    }
+
+    /**
+     * A site whose pages are not open to the application is left out, one which fails for now fails the crawl after
+     * the other sites, and the site named by site_id is never left out.
+     */
+    @Test
+    public void test_storeData_pageListingFailures() {
+        for (final int status : new int[] { 403, 500 }) {
+            for (final String siteId : new String[] { "", "site-1" }) {
+                final CapturingFailureUrlService failureUrlService = CapturingFailureUrlService.empty();
+                final Microsoft365Client client = mock(Microsoft365Client.class);
+                final Site first = new Site();
+                first.setId("site-1");
+                final Site second = new Site();
+                second.setId("site-2");
+                when(client.getSite("site-1")).thenReturn(first);
+                doAnswer(invocation -> {
+                    final Consumer<Site> consumer = invocation.getArgument(0);
+                    consumer.accept(first);
+                    consumer.accept(second);
+                    return null;
+                }).when(client).getSites(any());
+                final TestApiException failure = new TestApiException(status);
+                doThrow(failure).when(client).getSitePages(eq("site-1"), any());
+                final SharePointPageDataStore testDataStore = new SharePointPageDataStore() {
+                    @Override
+                    protected Microsoft365Client createClient(final DataStoreParams paramMap) {
+                        return client;
+                    }
+                };
+                final DataStoreParams paramMap = new DataStoreParams();
+                paramMap.put("site_id", siteId);
+
+                if (status == 403 && siteId.isEmpty()) {
+                    testDataStore.storeData(new DataConfig(), null, paramMap, new HashMap<>(), new HashMap<>());
+                } else {
+                    assertThrows(DataStoreException.class,
+                            () -> testDataStore.storeData(new DataConfig(), null, paramMap, new HashMap<>(), new HashMap<>()));
+                }
+                if (siteId.isEmpty()) {
+                    verify(client).getSitePages(eq("site-2"), any());
+                }
+                assertEquals(1, failureUrlService.getStoredFailures().size());
+            }
         }
     }
 }

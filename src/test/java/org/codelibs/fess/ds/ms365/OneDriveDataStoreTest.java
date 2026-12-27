@@ -30,6 +30,7 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.SequenceInputStream;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -65,6 +66,7 @@ import com.microsoft.graph.models.AssignedLicense;
 import com.microsoft.graph.models.Drive;
 import com.microsoft.graph.models.DriveItemCollectionResponse;
 import com.microsoft.graph.models.Folder;
+import com.microsoft.graph.models.Group;
 import com.microsoft.graph.models.User;
 import com.microsoft.graph.models.DriveItem;
 import com.microsoft.graph.models.Identity;
@@ -1610,8 +1612,12 @@ public class OneDriveDataStoreTest extends UnitDsTestCase {
             final DataConfig dataConfig = new DataConfig();
             final List<DriveItem> consumed = new ArrayList<>();
 
+            final AtomicInteger failures = new AtomicInteger();
+
             final List<LogEvent> events = captureDataStoreWarnings(() -> dataStore.getDriveItemsInDrive(dataConfig, client,
-                    driveWithUrl("drive-1", "https://example.com/drive-1"), consumed::add));
+                    driveWithUrl("drive-1", "https://example.com/drive-1"), consumed::add, failures, true));
+
+            assertEquals("status " + status + ": a configured drive fails the crawl", 1, failures.get());
 
             assertEquals("status " + status + ": nothing can be consumed from a drive that cannot be listed", 0, consumed.size());
             assertEquals("status " + status + ": exactly one ERROR is expected, got " + messagesOf(events), 1,
@@ -1633,55 +1639,59 @@ public class OneDriveDataStoreTest extends UnitDsTestCase {
         final Microsoft365Client client = mock(Microsoft365Client.class);
         when(client.getDriveItemPage("drive-1", null)).thenThrow(new StatusApiException(500, "listing failed"));
 
-        dataStore.getDriveItemsInDrive(new DataConfig(), client, drive("drive-1"), item -> {});
+        dataStore.getDriveItemsInDrive(new DataConfig(), client, drive("drive-1"), item -> {}, new AtomicInteger(), false);
 
         assertEquals("drive-1", failureUrlService.getStoredFailures().get(0).url());
     }
 
     /**
-     * A drive that does not exist (404) stays a debug-level skip, as before.
+     * A single drive which is gone, locked or not open to the application is left out with a failure URL, and does
+     * not fail the crawl.
      */
     @Test
-    public void test_getDriveItemsInDrive_rootListing404IsStillSkipped() {
-        final CapturingFailureUrlService failureUrlService = CapturingFailureUrlService.empty();
-        final Microsoft365Client client = mock(Microsoft365Client.class);
-        when(client.getDriveItemPage("drive-1", null)).thenThrow(new StatusApiException(404, "not found"));
+    public void test_getDriveItemsInDrive_drivesWhichCannotBeOpenedAreSkippedWithAFailureUrl() {
+        for (final int status : new int[] { 403, 404, 423 }) {
+            final CapturingFailureUrlService failureUrlService = CapturingFailureUrlService.empty();
+            final Microsoft365Client client = mock(Microsoft365Client.class);
+            when(client.getDriveItemPage("drive-1", null)).thenThrow(new StatusApiException(status, "not open"));
+            final AtomicInteger failures = new AtomicInteger();
 
-        final List<LogEvent> events =
-                captureDataStoreWarnings(() -> dataStore.getDriveItemsInDrive(new DataConfig(), client, drive("drive-1"), item -> {}));
+            final List<LogEvent> events = captureDataStoreWarnings(
+                    () -> dataStore.getDriveItemsInDrive(new DataConfig(), client, drive("drive-1"), item -> {}, failures, false));
 
-        assertEquals("a 404 must not be logged above DEBUG, got " + messagesOf(events), 0, events.size());
-        assertEquals(0, failureUrlService.getStoredFailures().size());
+            assertEquals("status " + status, 0, failures.get());
+            assertEquals("status " + status, 1, failureUrlService.getStoredFailures().size());
+            assertEquals("status " + status, 0, events.stream().filter(event -> event.getLevel() == Level.ERROR).count());
+        }
     }
 
     /**
-     * Only the first listing is promoted. A folder inside the drive that fails, whatever the
-     * status, is skipped with a {@code WARN} as before: the rest of the drive is still crawled and
-     * no failure row or {@code ERROR} is produced for one folder.
+     * A folder which fails for now does not stop the rest of the drive, but the crawl must not end as a success.
      */
     @Test
-    public void test_getDriveItemsInDrive_failureBelowTheRootStaysAWarning() {
-        final CapturingFailureUrlService failureUrlService = CapturingFailureUrlService.empty();
-        final Microsoft365Client client = mock(Microsoft365Client.class);
-        final DriveItem folder = new DriveItem();
-        folder.setId("folder-1");
-        folder.setName("folder");
-        folder.setFolder(new Folder());
-        final DriveItem sibling = new DriveItem();
-        sibling.setId("file-1");
-        sibling.setName("file");
-        when(client.getDriveItemPage("drive-1", null)).thenReturn(page(folder, sibling));
-        when(client.getDriveItemPage("drive-1", "folder-1")).thenThrow(new StatusApiException(500, "folder listing failed"));
-        final List<String> consumed = new ArrayList<>();
+    public void test_getDriveItemsInDrive_failureBelowTheRootFailsTheCrawlAfterTheRest() {
+        for (final int status : new int[] { 403, 500 }) {
+            final CapturingFailureUrlService failureUrlService = CapturingFailureUrlService.empty();
+            final Microsoft365Client client = mock(Microsoft365Client.class);
+            final DriveItem folder = new DriveItem();
+            folder.setId("folder-1");
+            folder.setName("folder");
+            folder.setFolder(new Folder());
+            final DriveItem sibling = new DriveItem();
+            sibling.setId("file-1");
+            sibling.setName("file");
+            when(client.getDriveItemPage("drive-1", null)).thenReturn(page(folder, sibling));
+            when(client.getDriveItemPage("drive-1", "folder-1")).thenThrow(new StatusApiException(status, "folder listing failed"));
+            final List<String> consumed = new ArrayList<>();
+            final AtomicInteger failures = new AtomicInteger();
 
-        final List<LogEvent> events = captureDataStoreWarnings(
-                () -> dataStore.getDriveItemsInDrive(new DataConfig(), client, drive("drive-1"), item -> consumed.add(item.getId())));
+            dataStore.getDriveItemsInDrive(new DataConfig(), client, drive("drive-1"), item -> consumed.add(item.getId()), failures, true);
 
-        assertEquals("the failing folder and its sibling must both still be handed to the consumer", List.of("folder-1", "file-1"),
-                consumed);
-        assertEquals("one WARN for the folder, got " + messagesOf(events), 1, events.size());
-        assertEquals(Level.WARN, events.get(0).getLevel());
-        assertEquals(0, failureUrlService.getStoredFailures().size());
+            assertEquals("the failing folder and its sibling must both still be handed to the consumer", List.of("folder-1", "file-1"),
+                    consumed);
+            assertEquals("status " + status, status == 403 ? 0 : 1, failures.get());
+            assertEquals(1, failureUrlService.getStoredFailures().size());
+        }
     }
 
     /**
@@ -1737,8 +1747,8 @@ public class OneDriveDataStoreTest extends UnitDsTestCase {
         }
 
         assertEquals("the healthy user's drive must still be crawled", List.of("drive-2/file-1"), processed);
-        assertEquals("one ERROR for the broken drive, got " + messagesOf(events), 1,
-                events.stream().filter(event -> event.getLevel() == Level.ERROR).count());
+        assertEquals("one WARN for the drive which is not open, got " + messagesOf(events), 1,
+                events.stream().filter(event -> event.getLevel() == Level.WARN).count());
         assertEquals(List.of("https://example.com/drive-1"),
                 failureUrlService.getStoredFailures().stream().map(CapturingFailureUrlService.StoredFailure::url).toList());
     }
@@ -1917,5 +1927,123 @@ public class OneDriveDataStoreTest extends UnitDsTestCase {
         @Override
         public void commit() {
         }
+    }
+
+    /**
+     * A user's drive which fails for now fails the crawl after the other drives, and so does a sub-site listing which
+     * the client had to leave out; a drive which is not open to the application does not.
+     */
+    @Test
+    public void test_storeData_listingFailuresFailTheCrawlAfterTheRest() {
+        for (final int status : new int[] { 403, 500 }) {
+            registerDriveItemProcessingComponents();
+            final CapturingFailureUrlService failureUrlService = CapturingFailureUrlService.empty();
+            final TestablePermissionHelper permissionHelper = new TestablePermissionHelper();
+            permissionHelper.useSystemHelper(ComponentUtil.getSystemHelper());
+            ComponentUtil.register(permissionHelper, "permissionHelper");
+            final Microsoft365Client client = mock(Microsoft365Client.class);
+            doAnswer(invocation -> {
+                final Consumer<User> consumer = invocation.getArgument(1);
+                consumer.accept(licensedUser("user-1"));
+                consumer.accept(licensedUser("user-2"));
+                return null;
+            }).when(client).getUsers(any(), any());
+            when(client.getUserDrive("user-1")).thenThrow(new StatusApiException(status, "failed"));
+            when(client.getUserDrive("user-2")).thenReturn(driveWithUrl("drive-2", "https://example.com/drive-2"));
+            when(client.getDriveItemPage("drive-2", null)).thenReturn(page());
+            final OneDriveDataStore testDataStore = new OneDriveDataStore() {
+                @Override
+                protected Microsoft365Client createClient(final DataStoreParams paramMap) {
+                    return client;
+                }
+
+                @Override
+                protected UrlFilter getUrlFilter(final DataStoreParams paramMap) {
+                    return null;
+                }
+
+                @Override
+                protected List<String> getUserRoles(final User user) {
+                    return Collections.emptyList();
+                }
+            };
+            final DataStoreParams paramMap = new DataStoreParams();
+            paramMap.put("shared_documents_drive_crawler", "false");
+            paramMap.put("group_drive_crawler", "false");
+            paramMap.put("ignore_error", "true");
+
+            if (status == 403) {
+                testDataStore.storeData(new DataConfig(), null, paramMap, new HashMap<>(), new HashMap<>());
+            } else {
+                assertThrows(DataStoreException.class,
+                        () -> testDataStore.storeData(new DataConfig(), null, paramMap, new HashMap<>(), new HashMap<>()));
+            }
+            verify(client).getDriveItemPage("drive-2", null);
+            assertEquals(List.of("https://graph.microsoft.com/v1.0/users/user-1/drive"),
+                    failureUrlService.getStoredFailures().stream().map(CapturingFailureUrlService.StoredFailure::url).toList());
+
+            when(client.getListingFailures())
+                    .thenReturn(List.of(new Microsoft365Client.ListingFailure("https://graph.microsoft.com/v1.0/sites/site-1/sites",
+                            new StatusApiException(500, "sub-sites"))));
+            assertThrows(DataStoreException.class,
+                    () -> testDataStore.storeData(new DataConfig(), null, paramMap, new HashMap<>(), new HashMap<>()));
+        }
+    }
+
+    /**
+     * A user without a SharePoint plan is answered 400 when the drive is resolved; that must not fail every crawl.
+     * The same answer for a group's drive is left out too, but not for a listing inside a drive.
+     */
+    @Test
+    public void test_storeData_driveWhichCannotBeResolvedWith400IsLeftOut() {
+        for (final String kind : List.of("user", "group")) {
+            registerDriveItemProcessingComponents();
+            final CapturingFailureUrlService failureUrlService = CapturingFailureUrlService.empty();
+            final TestablePermissionHelper permissionHelper = new TestablePermissionHelper();
+            permissionHelper.useSystemHelper(ComponentUtil.getSystemHelper());
+            ComponentUtil.register(permissionHelper, "permissionHelper");
+            final Microsoft365Client client = mock(Microsoft365Client.class);
+            doAnswer(invocation -> {
+                final Consumer<User> consumer = invocation.getArgument(1);
+                consumer.accept(licensedUser("id-1"));
+                return null;
+            }).when(client).getUsers(any(), any());
+            doAnswer(invocation -> {
+                final Consumer<Group> consumer = invocation.getArgument(0);
+                final Group group = new Group();
+                group.setId("id-1");
+                consumer.accept(group);
+                return null;
+            }).when(client).getMicrosoft365Groups(any());
+            final StatusApiException badRequest = new StatusApiException(400, "Unable to retrieve user's mysite URL.");
+            when(client.getUserDrive("id-1")).thenThrow(badRequest);
+            when(client.getGroupDrive("id-1")).thenThrow(badRequest);
+            final OneDriveDataStore testDataStore = new OneDriveDataStore() {
+                @Override
+                protected Microsoft365Client createClient(final DataStoreParams paramMap) {
+                    return client;
+                }
+
+                @Override
+                protected UrlFilter getUrlFilter(final DataStoreParams paramMap) {
+                    return null;
+                }
+            };
+            final DataStoreParams paramMap = new DataStoreParams();
+            paramMap.put("shared_documents_drive_crawler", "false");
+            paramMap.put("user_drive_crawler", Boolean.toString("user".equals(kind)));
+            paramMap.put("group_drive_crawler", Boolean.toString("group".equals(kind)));
+
+            testDataStore.storeData(new DataConfig(), null, paramMap, new HashMap<>(), new HashMap<>());
+
+            assertEquals(List.of("https://graph.microsoft.com/v1.0/" + kind + "s/id-1/drive"),
+                    failureUrlService.getStoredFailures().stream().map(CapturingFailureUrlService.StoredFailure::url).toList());
+        }
+
+        final Microsoft365Client client = mock(Microsoft365Client.class);
+        when(client.getDriveItemPage("drive-1", null)).thenThrow(new StatusApiException(400, "bad request"));
+        final AtomicInteger failures = new AtomicInteger();
+        dataStore.getDriveItemsInDrive(new DataConfig(), client, drive("drive-1"), item -> {}, failures, false);
+        assertEquals("400 for a listing inside a drive still fails the crawl", 1, failures.get());
     }
 }

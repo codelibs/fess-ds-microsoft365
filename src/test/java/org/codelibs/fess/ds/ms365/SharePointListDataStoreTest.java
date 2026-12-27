@@ -1561,4 +1561,93 @@ public class SharePointListDataStoreTest extends UnitDsTestCase {
             return lastDataMap;
         }
     }
+
+    /** With list_id and no site_id, the sites without the list are not failures, but a list found nowhere is. */
+    @Test
+    public void test_storeData_listIdWithoutSiteId() {
+        for (final boolean found : new boolean[] { true, false }) {
+            final CapturingFailureUrlService failureUrlService = CapturingFailureUrlService.empty();
+            final Microsoft365Client client = mockTwoSites();
+            final TestApiException notFound = new TestApiException(404);
+            org.mockito.Mockito.when(client.getList("site-1", "list-1")).thenThrow(notFound);
+            if (found) {
+                final com.microsoft.graph.models.List list = new com.microsoft.graph.models.List();
+                list.setId("list-1");
+                org.mockito.Mockito.when(client.getList("site-2", "list-1")).thenReturn(list);
+            } else {
+                org.mockito.Mockito.when(client.getList("site-2", "list-1")).thenThrow(notFound);
+            }
+            final DataStoreParams paramMap = new DataStoreParams();
+            paramMap.put("list_id", "list-1");
+
+            if (found) {
+                listStoreOf(client).storeData(new DataConfig(), null, paramMap, new HashMap<>(), new HashMap<>());
+                assertEquals(0, failureUrlService.getStoredFailures().size());
+            } else {
+                assertThrows(DataStoreException.class,
+                        () -> listStoreOf(client).storeData(new DataConfig(), null, paramMap, new HashMap<>(), new HashMap<>()));
+                assertEquals(1, failureUrlService.getStoredFailures().size());
+            }
+        }
+    }
+
+    /** A list which is not open to the application is left out; one which fails for now fails the crawl at the end. */
+    @Test
+    public void test_storeData_listListingFailures() {
+        for (final int status : new int[] { 403, 500 }) {
+            final CapturingFailureUrlService failureUrlService = CapturingFailureUrlService.empty();
+            final Microsoft365Client client = mockTwoSites();
+            org.mockito.Mockito.doAnswer(invocation -> {
+                final java.util.function.Consumer<com.microsoft.graph.models.List> consumer = invocation.getArgument(1);
+                final com.microsoft.graph.models.List list = new com.microsoft.graph.models.List();
+                list.setId("list-of-" + invocation.getArgument(0));
+                consumer.accept(list);
+                return null;
+            }).when(client).getSiteLists(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any());
+            final TestApiException failure = new TestApiException(status);
+            org.mockito.Mockito.doThrow(failure)
+                    .when(client)
+                    .getListItems(org.mockito.ArgumentMatchers.eq("site-1"), org.mockito.ArgumentMatchers.eq("list-of-site-1"),
+                            org.mockito.ArgumentMatchers.any());
+            final DataStoreParams paramMap = new DataStoreParams();
+            paramMap.put("ignore_error", status == 500 ? "true" : "false");
+
+            if (status == 403) {
+                listStoreOf(client).storeData(new DataConfig(), null, paramMap, new HashMap<>(), new HashMap<>());
+            } else {
+                assertThrows(DataStoreException.class,
+                        () -> listStoreOf(client).storeData(new DataConfig(), null, paramMap, new HashMap<>(), new HashMap<>()));
+            }
+            org.mockito.Mockito.verify(client)
+                    .getListItems(org.mockito.ArgumentMatchers.eq("site-2"), org.mockito.ArgumentMatchers.eq("list-of-site-2"),
+                            org.mockito.ArgumentMatchers.any());
+            assertEquals(1, failureUrlService.getStoredFailures().size());
+        }
+    }
+
+    private static Microsoft365Client mockTwoSites() {
+        final Microsoft365Client client = org.mockito.Mockito.mock(Microsoft365Client.class);
+        final com.microsoft.graph.models.Site first = new com.microsoft.graph.models.Site();
+        first.setId("site-1");
+        final com.microsoft.graph.models.Site second = new com.microsoft.graph.models.Site();
+        second.setId("site-2");
+        org.mockito.Mockito.when(client.getSite("site-1")).thenReturn(first);
+        org.mockito.Mockito.when(client.getSite("site-2")).thenReturn(second);
+        org.mockito.Mockito.doAnswer(invocation -> {
+            final java.util.function.Consumer<com.microsoft.graph.models.Site> consumer = invocation.getArgument(0);
+            consumer.accept(first);
+            consumer.accept(second);
+            return null;
+        }).when(client).getSites(org.mockito.ArgumentMatchers.any());
+        return client;
+    }
+
+    private static SharePointListDataStore listStoreOf(final Microsoft365Client client) {
+        return new SharePointListDataStore() {
+            @Override
+            protected Microsoft365Client createClient(final DataStoreParams paramMap) {
+                return client;
+            }
+        };
+    }
 }

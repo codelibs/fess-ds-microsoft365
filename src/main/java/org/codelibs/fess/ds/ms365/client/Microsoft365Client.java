@@ -240,6 +240,18 @@ public class Microsoft365Client implements Closeable {
     /** Guards the one-time load of {@link #sensitivityLabelCatalog}. */
     protected final Object sensitivityLabelCatalogLock = new Object();
 
+    /** The listings which could not be read and were left out. */
+    private final List<ListingFailure> listingFailures = Collections.synchronizedList(new ArrayList<>());
+
+    /**
+     * A listing which could not be read.
+     *
+     * @param url what names the listing in the failure URL list
+     * @param cause why it could not be read
+     */
+    public record ListingFailure(String url, Exception cause) {
+    }
+
     /** The maximum content length for extracted text. */
     protected int maxContentLength = -1;
 
@@ -697,6 +709,24 @@ public class Microsoft365Client implements Closeable {
     }
 
     /**
+     * Gets the listings which {@link #getSites(Consumer)} and {@link #getTeams(List, Consumer)} left out because they
+     * could not be read. The caller has to report them.
+     *
+     * @return the failed listings
+     */
+    public List<ListingFailure> getListingFailures() {
+        return List.copyOf(listingFailures);
+    }
+
+    private static <R> R nextPage(final Supplier<R> request) {
+        try {
+            return request.get();
+        } catch (final RuntimeException e) {
+            throw new NextPageException(e);
+        }
+    }
+
+    /**
      * Retrieves the permissions for a drive item.
      *
      * @param driveId The ID of the drive.
@@ -966,7 +996,7 @@ public class Microsoft365Client implements Closeable {
      * @return A DriveItemCollectionResponse containing the next page of items.
      */
     public DriveItemCollectionResponse getDriveItemsByNextLink(final String driveId, final String itemId, final String nextLink) {
-        return client.drives().byDriveId(driveId).items().byDriveItemId(itemId).children().withUrl(nextLink).get();
+        return nextPage(() -> client.drives().byDriveId(driveId).items().byDriveItemId(itemId).children().withUrl(nextLink).get());
     }
 
     /**
@@ -1163,12 +1193,12 @@ public class Microsoft365Client implements Closeable {
      */
     public NotebookCollectionResponse getNotebookPageByNextLink(final NotebookScope scope, final String ownerId, final String nextLink) {
         requireOwnerId(scope, ownerId);
-        return switch (scope) {
+        return nextPage(() -> switch (scope) {
         case SITE -> client.sites().bySiteId(ownerId).onenote().notebooks().withUrl(nextLink).get();
         case GROUP -> client.groups().byGroupId(ownerId).onenote().notebooks().withUrl(nextLink).get();
         case USER -> ownerId != null ? client.users().byUserId(ownerId).onenote().notebooks().withUrl(nextLink).get()
                 : client.me().onenote().notebooks().withUrl(nextLink).get();
-        };
+        });
     }
 
     /**
@@ -1451,53 +1481,55 @@ public class Microsoft365Client implements Closeable {
             logger.debug("Getting child sites for site: {}", siteId);
         }
 
+        final String url = "https://graph.microsoft.com/v1.0/sites/" + siteId + "/sites";
+        SiteCollectionResponse response;
         try {
-            SiteCollectionResponse response = client.sites().bySiteId(siteId).sites().get();
-            int pageCount = 0;
-            int totalChildSites = 0;
-
-            // Handle pagination with odata.nextLink
-            while (response != null && response.getValue() != null) {
-                pageCount++;
-                final List<Site> childSites = response.getValue();
-                totalChildSites += childSites.size();
-
-                if (logger.isDebugEnabled()) {
-                    logger.debug("Processing child sites page {} with {} sites for parent {} (total so far: {})", pageCount,
-                            childSites.size(), siteId, totalChildSites);
-                }
-
-                childSites.forEach(site -> {
-                    consumer.accept(site);
-                    getSiteChildren(site.getId(), consumer);
-                });
-
-                // Check if there's a next page
-                if (response.getOdataNextLink() == null || response.getOdataNextLink().isEmpty()) {
-                    if (logger.isDebugEnabled()) {
-                        logger.debug("Child site pagination completed for {} - processed {} pages with total {} child sites", siteId,
-                                pageCount, totalChildSites);
-                    }
-                    break;
-                }
-
-                if (logger.isDebugEnabled()) {
-                    logger.debug("Found next link for child sites, continuing to page {}", pageCount + 1);
-                }
-
-                // Request the next page using the nextLink URL
-                response = client.sites().bySiteId(siteId).sites().withUrl(response.getOdataNextLink()).get();
-            }
-        } catch (final com.microsoft.kiota.ApiException e) {
-            if (e.getResponseStatusCode() == 404) {
-                logger.debug("No child sites found for site: {}", siteId, e);
-            } else if (e.getResponseStatusCode() == 403) {
-                logger.debug("Access denied to child sites for site: {}", siteId, e);
-            } else {
-                logger.warn("Failed to get child sites for site: {}", siteId, e);
-            }
+            response = client.sites().bySiteId(siteId).sites().get();
         } catch (final Exception e) {
-            logger.warn("Failed to get child sites for site: {}", siteId, e);
+            listingFailures.add(new ListingFailure(url, e));
+            return;
+        }
+        int pageCount = 0;
+        int totalChildSites = 0;
+
+        // Handle pagination with odata.nextLink
+        while (response != null && response.getValue() != null) {
+            pageCount++;
+            final List<Site> childSites = response.getValue();
+            totalChildSites += childSites.size();
+
+            if (logger.isDebugEnabled()) {
+                logger.debug("Processing child sites page {} with {} sites for parent {} (total so far: {})", pageCount, childSites.size(),
+                        siteId, totalChildSites);
+            }
+
+            // outside the try blocks: what the consumer throws is not a failure of this listing
+            childSites.forEach(site -> {
+                consumer.accept(site);
+                getSiteChildren(site.getId(), consumer);
+            });
+
+            // Check if there's a next page
+            final String nextLink = response.getOdataNextLink();
+            if (nextLink == null || nextLink.isEmpty()) {
+                if (logger.isDebugEnabled()) {
+                    logger.debug("Child site pagination completed for {} - processed {} pages with total {} child sites", siteId, pageCount,
+                            totalChildSites);
+                }
+                break;
+            }
+
+            if (logger.isDebugEnabled()) {
+                logger.debug("Found next link for child sites, continuing to page {}", pageCount + 1);
+            }
+
+            // Request the next page using the nextLink URL
+            try {
+                response = nextPage(() -> client.sites().bySiteId(siteId).sites().withUrl(nextLink).get());
+            } catch (final NextPageException e) {
+                listingFailures.add(new ListingFailure(url, e));
+                return;
+            }
         }
     }
 
@@ -1560,7 +1592,8 @@ public class Microsoft365Client implements Closeable {
                     logger.debug("Found next link for lists, continuing to page {} for site: {}", pageCount + 1, siteId);
                 }
                 // Request the next page using the nextLink URL
-                response = client.sites().bySiteId(siteId).lists().withUrl(response.getOdataNextLink()).get();
+                final String nextLink = response.getOdataNextLink();
+                response = nextPage(() -> client.sites().bySiteId(siteId).lists().withUrl(nextLink).get());
             }
         } catch (final Exception e) {
             logger.warn("Failed to get lists for site: {}", siteId, e);
@@ -1592,7 +1625,8 @@ public class Microsoft365Client implements Closeable {
     public void getListColumns(final String siteId, final String listId, final Consumer<ColumnDefinition> consumer) {
         final ColumnDefinitionCollectionResponse response = client.sites().bySiteId(siteId).lists().byListId(listId).columns().get();
         paginate(response, ColumnDefinitionCollectionResponse::getValue,
-                nextLink -> client.sites().bySiteId(siteId).lists().byListId(listId).columns().withUrl(nextLink).get(), consumer::accept);
+                nextLink -> nextPage(() -> client.sites().bySiteId(siteId).lists().byListId(listId).columns().withUrl(nextLink).get()),
+                consumer::accept);
     }
 
     /**
@@ -1611,7 +1645,8 @@ public class Microsoft365Client implements Closeable {
 
         // Handle pagination with odata.nextLink
         paginate(response, ListItemCollectionResponse::getValue,
-                nextLink -> client.sites().bySiteId(siteId).lists().byListId(listId).items().withUrl(nextLink).get(), consumer::accept);
+                nextLink -> nextPage(() -> client.sites().bySiteId(siteId).lists().byListId(listId).items().withUrl(nextLink).get()),
+                consumer::accept);
     }
 
     /**
@@ -1763,8 +1798,8 @@ public class Microsoft365Client implements Closeable {
         });
 
         // Handle pagination with odata.nextLink
-        paginate(response, DriveCollectionResponse::getValue, nextLink -> client.sites().bySiteId(siteId).drives().withUrl(nextLink).get(),
-                consumer::accept);
+        paginate(response, DriveCollectionResponse::getValue,
+                nextLink -> nextPage(() -> client.sites().bySiteId(siteId).drives().withUrl(nextLink).get()), consumer::accept);
     }
 
     /**
@@ -1806,29 +1841,29 @@ public class Microsoft365Client implements Closeable {
             // For each team, get the corresponding Group object to provide full details
             response.getValue().forEach(team -> {
                 if (team.getId() != null) {
+                    final Group group;
                     try {
                         // Retrieve the Group object using the team's ID
                         // Teams are backed by Microsoft 365 groups, so the team ID is also the group ID
-                        Group group = client.groups().byGroupId(team.getId()).get(requestConfiguration -> {
+                        group = client.groups().byGroupId(team.getId()).get(requestConfiguration -> {
                             // Select essential fields to improve performance
                             requestConfiguration.queryParameters.select = new String[] { "id", "displayName", "mail", "description",
                                     "resourceProvisioningOptions", "visibility" };
                         });
-                        if (group != null) {
-                            // /teams already established that this is a team; resourceProvisioningOptions
-                            // is only consulted so a group that explicitly lists other workloads and not
-                            // "Team" can be skipped. An absent or empty list is not a rejection.
-                            if (isTeamAllowedByProvisioningOptions(group)) {
-                                consumer.accept(group);
-                            } else {
-                                if (logger.isDebugEnabled()) {
-                                    logger.debug("Skipping team {} ({}): resourceProvisioningOptions {} does not contain 'Team'",
-                                            team.getId(), group.getDisplayName(), group.getResourceProvisioningOptions());
-                                }
-                            }
-                        }
                     } catch (final Exception e) {
-                        logger.warn("Failed to retrieve group details for team ID: {}", team.getId(), e);
+                        listingFailures.add(new ListingFailure("https://graph.microsoft.com/v1.0/groups/" + team.getId(), e));
+                        return;
+                    }
+                    if (group != null) {
+                        // /teams already established that this is a team; resourceProvisioningOptions
+                        // is only consulted so a group that explicitly lists other workloads and not
+                        // "Team" can be skipped. An absent or empty list is not a rejection.
+                        if (isTeamAllowedByProvisioningOptions(group)) {
+                            consumer.accept(group);
+                        } else if (logger.isDebugEnabled()) {
+                            logger.debug("Skipping team {} ({}): resourceProvisioningOptions {} does not contain 'Team'", team.getId(),
+                                    group.getDisplayName(), group.getResourceProvisioningOptions());
+                        }
                     }
                 }
             });
@@ -1897,7 +1932,8 @@ public class Microsoft365Client implements Closeable {
                 break;
             }
             // Request the next page using the nextLink URL
-            response = client.teams().byTeamId(teamId).channels().withUrl(response.getOdataNextLink()).get();
+            final String nextLink = response.getOdataNextLink();
+            response = nextPage(() -> client.teams().byTeamId(teamId).channels().withUrl(nextLink).get());
         }
     }
 
@@ -1960,8 +1996,8 @@ public class Microsoft365Client implements Closeable {
                 break;
             }
             // Request the next page using the nextLink URL
-            response =
-                    client.teams().byTeamId(teamId).channels().byChannelId(channelId).messages().withUrl(response.getOdataNextLink()).get();
+            final String nextLink = response.getOdataNextLink();
+            response = nextPage(() -> client.teams().byTeamId(teamId).channels().byChannelId(channelId).messages().withUrl(nextLink).get());
         }
     }
 
@@ -1982,7 +2018,7 @@ public class Microsoft365Client implements Closeable {
 
         // Handle pagination with odata.nextLink
         paginate(response, ChatMessageCollectionResponse::getValue,
-                nextLink -> client.teams()
+                nextLink -> nextPage(() -> client.teams()
                         .byTeamId(teamId)
                         .channels()
                         .byChannelId(channelId)
@@ -1990,7 +2026,7 @@ public class Microsoft365Client implements Closeable {
                         .byChatMessageId(messageId)
                         .replies()
                         .withUrl(nextLink)
-                        .get(),
+                        .get()),
                 consumer::accept);
     }
 
@@ -2009,7 +2045,8 @@ public class Microsoft365Client implements Closeable {
 
         // Handle pagination with odata.nextLink
         paginate(response, ConversationMemberCollectionResponse::getValue,
-                nextLink -> client.teams().byTeamId(teamId).channels().byChannelId(channelId).members().withUrl(nextLink).get(),
+                nextLink -> nextPage(
+                        () -> client.teams().byTeamId(teamId).channels().byChannelId(channelId).members().withUrl(nextLink).get()),
                 consumer::accept);
     }
 
@@ -2396,17 +2433,11 @@ public class Microsoft365Client implements Closeable {
      * @param consumer Consumer to process each page
      */
     public void getSitePages(final String siteId, final Consumer<BaseSitePage> consumer) {
-        try {
-            final SitePageCollectionResponse response = client.sites().bySiteId(siteId).pages().graphSitePage().get();
+        final SitePageCollectionResponse response = client.sites().bySiteId(siteId).pages().graphSitePage().get();
 
-            paginate(response, SitePageCollectionResponse::getValue,
-                    nextLink -> client.sites().bySiteId(siteId).pages().graphSitePage().withUrl(nextLink).get(), consumer::accept);
-        } catch (final Exception e) {
-            logger.warn("Failed to get pages for site: {} - {}", siteId, e.getMessage());
-            if (logger.isDebugEnabled()) {
-                logger.debug("Exception details for getSitePages:", e);
-            }
-        }
+        paginate(response, SitePageCollectionResponse::getValue,
+                nextLink -> nextPage(() -> client.sites().bySiteId(siteId).pages().graphSitePage().withUrl(nextLink).get()),
+                consumer::accept);
     }
 
     /**

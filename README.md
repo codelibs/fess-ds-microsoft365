@@ -660,15 +660,35 @@ at either setting.
 | DataStore | What `ignore_error=true` tolerates |
 |-----------|------------------------------------|
 | `OneDriveDataStore` | a failure extracting one file's content (the document is still indexed, without contents). A file whose content cannot be downloaded is not indexed at either setting, and a failure which may pass makes the crawl fail (see [OneDrive Implementation Details](#onedrive-implementation-details)) |
-| `SharePointDocLibDataStore` | a site whose document libraries cannot be listed while every site is crawled (`site_id` unset); the crawl moves on to the next site. Nothing else: a document library that fails to process is recorded as a failure URL and skipped at either setting, and with `site_id` set a failure to read that site or list its libraries aborts the crawl at either setting |
-| `SharePointListDataStore` | a site that fails to process while every site is crawled (`site_id` unset), a list that fails to process while a site's lists are enumerated (`list_id` unset), and a failure re-reading a list item's fields (the item is still indexed, with the fields already in hand). A list item that fails to process is recorded as a failure URL and skipped at either setting |
-| `SharePointPageDataStore` | effectively nothing: a page that fails to process is recorded as a failure URL and skipped, and a failure to list a site's pages is logged at `WARN` and skipped, at either setting. A page whose content cannot be retrieved also makes the crawl fail after the other pages are processed, at either setting (see [SharePoint Pages](#sharepoint-pages)). With `site_id` set, a failure to read that site aborts the crawl at either setting |
-| `OneNoteDataStore` | Microsoft Graph refusing the configured credentials (HTTP 401) while listing a site's, user's or group's notebooks. Every other listing failure - 403, 404, a server error - skips that one owner at either setting, logged at `WARN` (at `debug` for a user's 404, see "404 Visibility" below), because under delegated authentication "this owner is not visible to the signed-in account" is the normal case rather than a fault |
-| `TeamsDataStore` | an unresolvable `team_id`, an unresolvable `channel_id`, a failure listing an explicitly configured team's channels, a failure fetching a channel's messages, and a failure processing a configured `chat_id` |
+| `SharePointDocLibDataStore` | a site whose document libraries cannot be listed while every site is crawled (`site_id` unset); the crawl moves on to the next site and then ends in failure. Nothing else: a document library that fails to process is recorded as a failure URL and skipped at either setting, and with `site_id` set a failure to read that site or list its libraries aborts the crawl at either setting |
+| `SharePointListDataStore` | a site that fails to process while every site is crawled (`site_id` unset), a list that fails to process while a site's lists are enumerated (`list_id` unset) - the crawl goes on and then ends in failure - and a failure re-reading a list item's fields (the item is still indexed, with the fields already in hand). A list item that fails to process is recorded as a failure URL and skipped at either setting |
+| `SharePointPageDataStore` | nothing that matters: a page that fails to process is recorded as a failure URL and skipped at either setting. A failure to list a site's pages and a page whose content cannot be retrieved make the crawl fail after the other pages are processed, at either setting (see [SharePoint Pages](#sharepoint-pages)). With `site_id` set, a failure to read that site aborts the crawl at either setting |
+| `OneNoteDataStore` | Microsoft Graph refusing the configured credentials (HTTP 401) while listing a site's, user's or group's notebooks: the other owners are still crawled and the crawl then ends in failure. A 403, 404 or 423 skips that one owner at either setting, logged at `WARN` (at `debug` for a user's 404, see "404 Visibility" below), because under delegated authentication "this owner is not visible to the signed-in account" is the normal case rather than a fault |
+| `TeamsDataStore` | an unresolvable `team_id`, an unresolvable `channel_id`, a failure listing an explicitly configured team's channels and a failure processing a configured `chat_id`: the crawl goes on and then ends in failure |
 
 `ignore_error` never widens a crawl. A `team_id` listed in `exclude_team_ids` that cannot be
 resolved still aborts the crawl even with `ignore_error=true`, so that a team you asked to exclude
 is never silently crawled.
+
+#### Listings which cannot be read
+
+Fess deletes the documents which a successful crawl did not see, so a crawl which could not read a listing
+(sites, sub-sites, drives, folders, lists, list items, pages, notebooks, teams, channels, messages) records the
+listing in the failure URL list, processes everything else and then ends in failure, also with
+`ignore_error=true`. Keeping the old documents of a failed crawl needs Fess 15.11 or later.
+
+A single container - one drive or folder, site, list, team, channel or notebook owner - answered with 403, 404
+or 423 on the first page of its listing is left out instead, and the crawl can succeed. The listing of all users,
+sites, groups or teams, a container the data config names (`drive_id`, `site_id` of
+`SharePointPageDataStore`, `SharePointListDataStore` and `SharePointDocLibDataStore`, `team_id`, `channel_id`,
+`list_id`, `chat_id`), a 401, any other status and a failure after the first page are never left out.
+`OneNoteDataStore` records no failure URL for an owner it leaves out. A user's or group's drive which cannot be
+resolved with 400 is also left out, with a failure URL: a user without a SharePoint plan is answered this way.
+
+A container which keeps failing with another status, for example 5xx, therefore also blocks the removal of
+stale documents for that data config until the container can be read again or is excluded from the crawl.
+`exclude_site_id` of `SharePointPageDataStore` and `SharePointDocLibDataStore` leaves out a site's pages or
+libraries, but not the listing of its sub-sites; setting `site_id` avoids listing all sites and sub-sites.
 
 #### `cache_size` and the client's lookup caches
 
@@ -883,7 +903,7 @@ no effect at all. The cap is logged at `DEBUG` when it applies.
 | `end_date` | Inclusive latest message timestamp to index | - | `yyyy-MM-dd` (UTC end of day, `23:59:59.999999999Z`) or an ISO-8601 date-time carrying an explicit offset or `Z`. An unparseable value is logged and ignored |
 | `number_of_threads` | Number of processing threads | `1` | Concurrent channel processing |
 | `default_permissions` | Default role assignments | - | Additional permissions for all messages |
-| `ignore_error` | Continue crawling when a team, channel or chat cannot be processed | `false` | When `true`, an unresolvable `team_id` or `channel_id`, a failure listing an explicitly configured team's channels, and a configured `chat_id` that fails to process are logged and skipped instead of aborting the crawl. A channel whose messages cannot be fetched never aborts the whole crawl: at `false` it is also counted as a failed crawling task. When crawling **all** teams, a team whose channels cannot be listed is skipped at either setting. A `team_id` listed in `exclude_team_ids` that cannot be resolved always aborts, so that a team you asked to exclude is never silently crawled |
+| `ignore_error` | Continue crawling when a team, channel or chat cannot be processed | `false` | When `true`, an unresolvable `team_id` or `channel_id`, a failure listing an explicitly configured team's channels, and a configured `chat_id` that fails to process are logged and skipped instead of aborting the crawl; the crawl still ends in failure. A channel whose messages cannot be fetched never aborts the crawl at once. A `team_id` listed in `exclude_team_ids` that cannot be resolved always aborts, so that a team you asked to exclude is never silently crawled. See [Listings which cannot be read](#listings-which-cannot-be-read) |
 
 **How the Teams date range is applied**
 
@@ -987,13 +1007,15 @@ See the [Teams script key table](#teams) above for the full list of `message.*` 
   it, and reused for every later message and reply in that channel
 
 **Error Handling & Resilience:**
-- **Configurable Error Handling**: `ignore_error` relaxes five failures - an unresolvable
+- **Configurable Error Handling**: `ignore_error` relaxes four failures - an unresolvable
   `team_id`, an unresolvable `channel_id`, a failure listing an explicitly configured team's
-  channels, a failure fetching a channel's messages, and a failure processing a configured
-  `chat_id`. At the default `false` they abort the crawl, except a channel's message fetch, which
-  ends that channel only and is counted as a failed crawling task
-- **Always-tolerated failures**: when crawling **all** teams (no `team_id`), a team whose channels
-  cannot be listed is skipped regardless of `ignore_error`. At normal log levels this is one `WARN`
+  channels, and a failure processing a configured `chat_id`. At the default `false` they abort the
+  crawl; at `true` the crawl goes on and then ends in failure
+- **Listing failures**: a failure fetching a channel's messages ends that channel only, and the crawl
+  ends in failure (see [Listings which cannot be read](#listings-which-cannot-be-read))
+- **Teams whose channels cannot be listed**: when crawling **all** teams (no `team_id`), such a team is
+  skipped regardless of `ignore_error`, and the crawl ends in failure unless the answer was 403, 404 or
+  423. At normal log levels this is one `WARN`
   ("Skipping this team"). Note that enabling `DEBUG` for this class **replaces** that `WARN` with a
   `DEBUG` line carrying the stack trace - it does not add to it - so a log filter watching for the
   `WARN` stops matching once `DEBUG` is on
@@ -1165,13 +1187,14 @@ plugin issues no `$batch` request anywhere.
   would add volume without adding diagnostic value.
 - **Site Enumeration Failures**: a failure listing the tenant's sites - or resolving the one named
   by `site_id` - only skips the site notebooks; user and group notebook crawling continues
-  regardless. A single site that Graph returns without an id is skipped on its own, leaving the
+  regardless, and the crawl then ends in failure. A single site that Graph returns without an id is skipped on its own, leaving the
   rest of the tenant to be crawled. `permission_failure_policy` is not involved: OneNoteDataStore
   never calls a Graph permission-fetch endpoint for any notebook type, so that parameter has no
   effect on it
 - **Credential Rejection**: a 401 while listing notebooks aborts the crawl unless
   `ignore_error=true`, because the same credentials are used for every site, user and group and
-  the crawl could only end with nothing indexed. When the credential is app-only, the failure
+  the crawl could only end with nothing indexed. With `ignore_error=true` the crawl goes on and
+  then ends in failure. When the credential is app-only, the failure
   names the OneNote app-only retirement and the `username`/`password` parameters that fix it
 - **Failed content download**: when the sections, pages or page content of a notebook cannot be downloaded
   for now - a network error, HTTP 401, 408, 429 or 5xx - the notebook is not indexed and its URL is recorded in
@@ -1383,7 +1406,7 @@ correct on a non-English tenant too.
 | `exclude_site_id` | Site IDs to exclude | - | See format guide below |
 | `ignore_system_libraries` | Skip system libraries | `true` | Excludes Style Library, `FormServerTemplates` (Form Templates), and libraries under `_catalogs`, matched case-insensitively against the library's own URL segment. `false` also asks Graph for drives that carry the `system` facet, which it hides by default |
 | `number_of_threads` | Number of processing threads | `1` | Concurrent document library processing |
-| `ignore_error` | Continue crawling when a site's document libraries cannot be listed | `false` | Applies only while every site is crawled (`site_id` unset). A library that fails to process is skipped at either setting - see [`ignore_error` scope differs by DataStore](#ignore_error-scope-differs-by-datastore) |
+| `ignore_error` | Continue crawling when a site's document libraries cannot be listed | `false` | Applies only while every site is crawled (`site_id` unset); the crawl still ends in failure. A library that fails to process is skipped at either setting - see [`ignore_error` scope differs by DataStore](#ignore_error-scope-differs-by-datastore) |
 | `include_pattern` | Regex pattern matched against the library's browser URL (`doclib.url`), not its display name | - | e.g. `https://contoso\.sharepoint\.com/sites/allowed/.*` |
 | `exclude_pattern` | Regex pattern matched against the library's browser URL (`doclib.url`), not its display name | - | e.g. `.*/sites/blocked/.*` |
 | `default_permissions` | Default role assignments | - | Additional permissions for all libraries |
@@ -1479,11 +1502,11 @@ Timestamps, roles and URLs are separate `doclib.*` keys, not part of the content
 | Parameter | Description | Default | Notes |
 | --- | --- | --- | --- |
 | `site_id` | SharePoint site ID containing lists | All sites | Full site ID format: `hostname,siteCollectionId,siteId`. **Not required**: left unset, the DataStore enumerates every accessible site (`GET /sites`) and crawls the lists in each, which also means it then needs `Sites.Read.All` rather than `Sites.Selected` |
-| `list_id` | Specific list ID to crawl | All lists | If specified, only this list will be crawled. Set `site_id` too: without it the list is requested from every site, and a site that does not have it fails, which aborts the crawl unless `ignore_error=true` |
+| `list_id` | Specific list ID to crawl | All lists | If specified, only this list will be crawled. Without `site_id` the list is requested from every site; the sites which do not have it are passed over, and the crawl fails if no site has it |
 | `exclude_list_id` | Comma-separated list IDs to exclude | - | Multiple list IDs separated by commas |
 | `list_template_filter` | Filter which lists, and which of their items, are processed, by template type | - | Comma-separated numeric IDs and/or Graph template names, e.g. `100,101` or `genericList,documentLibrary`; see [List Template Types](#list-template-types) below |
 | `ignore_system_lists` | Skip system lists | `true` | Excludes lists Graph marks as system-managed (`system` facet) or hidden (`list.hidden`, e.g. `TaxonomyHiddenList`), plus lists like User Information, Workflow Tasks |
-| `ignore_error` | Continue crawling on errors | `false` | Set to `true` to continue past a site or list that fails; a failed item is skipped at either setting - see [`ignore_error` scope differs by DataStore](#ignore_error-scope-differs-by-datastore) |
+| `ignore_error` | Continue crawling on errors | `false` | Set to `true` to continue past a site or list that fails (the crawl still ends in failure); a failed item is skipped at either setting - see [`ignore_error` scope differs by DataStore](#ignore_error-scope-differs-by-datastore) |
 | `include_pattern` | Regex pattern for item titles to include | - | Filter items by title matching |
 | `exclude_pattern` | Regex pattern for item titles to exclude | - | Skip items with matching titles |
 | `number_of_threads` | Number of processing threads | `1` | Concurrent list item processing |

@@ -143,6 +143,7 @@ public class OneNoteDataStore extends Microsoft365DataStore {
                     logger.debug("Completed group notebooks crawling");
                 }
             }
+            handleListingFailures(dataConfig, client, filterStats.listingFailures());
             if (configuredPatterns != null && filterStats.matchedNothing()) {
                 logger.warn(
                         "{} matched none of the {} notebook(s) seen in this crawl (site/user/group scopes combined); "
@@ -162,6 +163,7 @@ public class OneNoteDataStore extends Microsoft365DataStore {
             throw new DataStoreException(
                     "Failed to download the content of " + filterStats.downloadFailureCount() + " notebook(s). See the failure URLs.");
         }
+        checkListingFailures(filterStats.listingFailures());
     }
 
     /**
@@ -221,12 +223,13 @@ public class OneNoteDataStore extends Microsoft365DataStore {
             final Site site;
             try {
                 site = client.getSite(siteId);
-            } catch (final ApiException e) {
+            } catch (final Exception e) {
                 // storeData runs storeSiteNotes, storeUsersNotes and storeGroupsNotes one after
                 // another inside the same try block. Letting this propagate would abort user and
                 // group notebook crawling too, not just site notebooks, so it is caught here and
-                // only site notebooks are skipped.
+                // the crawl ends in failure after the other scopes.
                 logger.warn("Skipping site notebooks: unable to resolve site {}.", siteId, e);
+                handleListingFailure(dataConfig, filterStats.listingFailures(), getListingUrl(null, "sites/" + siteId), e, true);
                 return;
             }
             storeNotesInSite(dataConfig, callback, paramMap, scriptMap, defaultDataMap, executorService, client, filterStats, site);
@@ -242,6 +245,7 @@ public class OneNoteDataStore extends Microsoft365DataStore {
             throw e;
         } catch (final Exception e) {
             logger.warn("Skipping site notebooks: unable to enumerate sites.", e);
+            handleListingFailure(dataConfig, filterStats.listingFailures(), getListingUrl(null, "sites"), e, true);
         }
     }
 
@@ -277,13 +281,21 @@ public class OneNoteDataStore extends Microsoft365DataStore {
             logger.warn("Skipping a site with no id: {}", site.getWebUrl());
             return;
         }
-        getNotebooks(client, paramMap, NotebookScope.SITE, ownerId, notebook -> {
-            if (!isTargetNotebookTracked(filterStats, includePattern, excludePattern, notebook)) {
-                return;
-            }
-            submitNotebook(executorService, filterStats, () -> processNotebook(dataConfig, callback, paramMap, scriptMap, defaultDataMap,
-                    client, NotebookScope.SITE, ownerId, notebook, roles));
-        });
+        try {
+            getNotebooks(client, paramMap, NotebookScope.SITE, ownerId, notebook -> {
+                if (!isTargetNotebookTracked(filterStats, includePattern, excludePattern, notebook)) {
+                    return;
+                }
+                submitNotebook(executorService, filterStats, () -> processNotebook(dataConfig, callback, paramMap, scriptMap,
+                        defaultDataMap, client, NotebookScope.SITE, ownerId, notebook, roles));
+            });
+        } catch (final DataStoreException e) {
+            throw e;
+        } catch (final Exception e) {
+            logger.warn("Failed to retrieve notebooks for site: {} (ID: {})", site.getDisplayName(), ownerId, e);
+            handleListingFailure(dataConfig, filterStats.listingFailures(),
+                    getListingUrl(site.getWebUrl(), "sites/" + ownerId + "/onenote/notebooks"), e, false);
+        }
     }
 
     /**
@@ -330,8 +342,12 @@ public class OneNoteDataStore extends Microsoft365DataStore {
                     submitNotebook(executorService, filterStats, () -> processNotebook(dataConfig, callback, paramMap, scriptMap,
                             defaultDataMap, client, NotebookScope.USER, user.getId(), notebook, roles));
                 });
-            } catch (final ApiException e) {
+            } catch (final DataStoreException e) {
+                throw e;
+            } catch (final Exception e) {
                 logger.warn("Failed to retrieve notebooks for user: {} (ID: {})", user.getDisplayName(), user.getId(), e);
+                handleListingFailure(dataConfig, filterStats.listingFailures(),
+                        getListingUrl(null, "users/" + user.getId() + "/onenote/notebooks"), e, false);
             }
         });
     }
@@ -387,6 +403,8 @@ public class OneNoteDataStore extends Microsoft365DataStore {
                 throw e;
             } catch (final Exception e) {
                 logger.warn("Failed to retrieve notebooks for group: {} (ID: {})", group.getDisplayName(), group.getId(), e);
+                handleListingFailure(dataConfig, filterStats.listingFailures(),
+                        getListingUrl(null, "groups/" + group.getId() + "/onenote/notebooks"), e, false);
             }
         });
 
@@ -599,8 +617,7 @@ public class OneNoteDataStore extends Microsoft365DataStore {
             if (e.getResponseStatusCode() == 401) {
                 // The only failure here that is about the crawl rather than about this one owner:
                 // the token was refused, so every site, user and group in the tenant will be
-                // refused too and the crawl can only end with nothing indexed. Every other status
-                // stays a per-owner skip -- see the note below on why that matters.
+                // refused too and the crawl can only end with nothing indexed.
                 final String message = isAppOnlyRejected(client, e)
                         ? "Microsoft Graph rejected the app-only token for OneNote (" + scope + " " + ownerId
                                 + "). The OneNote API stopped accepting app-only tokens on 2025-03-31; configure '"
@@ -612,15 +629,17 @@ public class OneNoteDataStore extends Microsoft365DataStore {
                     // the tenant, and the message, not the trace, is what an operator has to act on.
                     throw new DataStoreException(message, e);
                 }
-                logger.warn("{} Skipping it because {} is enabled.", message, IGNORE_ERROR);
-                return;
+                logger.warn("{} Continuing because {} is enabled.", message, IGNORE_ERROR);
+                throw e;
             }
-            // Anything else stays a per-owner skip, deliberately, including 403. Under delegated
-            // authentication "this owner is not visible to the signed-in account" is the normal
-            // case, not a fault: user notebooks are only reachable when their owner shared them,
-            // and group and site notebooks only where the account is a member or a reader.
-            // Aborting on those would make the very configuration this data store now recommends
-            // unusable on the first user in the tenant who shared nothing.
+            // 403 and 423 stay a per-owner skip. Under delegated authentication "this owner is not
+            // visible to the signed-in account" is the normal case, not a fault: user notebooks are
+            // only reachable when their owner shared them, and group and site notebooks only where
+            // the account is a member or a reader. Anything else is left to the caller, which fails
+            // the crawl.
+            if (!isSkippableListingError(e)) {
+                throw e;
+            }
             logger.warn("Failed to retrieve notebooks for {} {}.", scope, ownerId, e);
         }
     }
@@ -751,11 +770,19 @@ public class OneNoteDataStore extends Microsoft365DataStore {
         private final AtomicInteger seen = new AtomicInteger();
         private final AtomicInteger admitted = new AtomicInteger();
         private final AtomicInteger downloadFailures = new AtomicInteger();
+        private final AtomicInteger listingFailures = new AtomicInteger();
 
         /**
          * Default constructor.
          */
         NotebookFilterStats() {
+        }
+
+        /**
+         * @return the number of listings which failed
+         */
+        AtomicInteger listingFailures() {
+            return listingFailures;
         }
 
         private void recordDownloadFailure() {

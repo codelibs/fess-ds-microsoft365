@@ -22,6 +22,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -33,6 +35,7 @@ import org.codelibs.fess.ds.callback.IndexUpdateCallback;
 import org.codelibs.fess.ds.ms365.client.Microsoft365Client;
 import org.codelibs.fess.entity.DataStoreParams;
 import org.codelibs.fess.exception.DataStoreCrawlingException;
+import org.codelibs.fess.exception.DataStoreException;
 import org.codelibs.fess.helper.CrawlerStatsHelper;
 import org.codelibs.fess.helper.CrawlerStatsHelper.StatsAction;
 import org.codelibs.fess.helper.CrawlerStatsHelper.StatsKeyObject;
@@ -41,6 +44,7 @@ import org.codelibs.fess.util.ComponentUtil;
 
 import com.microsoft.graph.models.ListItem;
 import com.microsoft.graph.models.Site;
+import com.microsoft.kiota.ApiException;
 import com.microsoft.kiota.serialization.UntypedArray;
 import com.microsoft.kiota.serialization.UntypedNode;
 import com.microsoft.kiota.serialization.UntypedObject;
@@ -60,6 +64,8 @@ public class SharePointListDataStore extends Microsoft365DataStore {
     protected static final String LIST_ID = "list_id";
     /** The parameter name for excluded list IDs. */
     protected static final String EXCLUDE_LIST_ID = "exclude_list_id";
+    /** Config map key for whether a site has the list named by list_id, set without site_id. */
+    private static final String LIST_FOUND = "list_found";
     /** The parameter name for the list template filter. */
     protected static final String LIST_TEMPLATE_FILTER = "list_template_filter";
 
@@ -150,10 +156,16 @@ public class SharePointListDataStore extends Microsoft365DataStore {
                     paramMap.getAsString(NUMBER_OF_THREADS, "1"));
         }
 
+        final AtomicInteger listingFailureCount = getListingFailureCount(configMap);
         final ReportingExecutor executorService = newFixedThreadPool(Integer.parseInt(paramMap.getAsString(NUMBER_OF_THREADS, "1")));
         try (final Microsoft365Client client = createClient(paramMap)) {
             final String siteId = getSiteId(paramMap);
             if (StringUtil.isBlank(siteId)) {
+                // set when some site has the list named by list_id
+                final AtomicBoolean listFound = new AtomicBoolean();
+                if (StringUtil.isNotBlank(getListId(paramMap))) {
+                    configMap.put(LIST_FOUND, listFound);
+                }
                 client.getSites(site -> {
                     try {
                         if (logger.isDebugEnabled()) {
@@ -161,17 +173,29 @@ public class SharePointListDataStore extends Microsoft365DataStore {
                         }
                         storeListBySite(dataConfig, callback, paramMap, scriptMap, defaultDataMap, configMap, executorService, client,
                                 site.getId());
+                    } catch (final DataStoreCrawlingException e) {
+                        // a list of the site which has been recorded already
+                        throw e;
                     } catch (final Exception e) {
                         logger.warn("Failed to process site: {} (ID: {})", site.getDisplayName(), site.getId(), e);
-                        if (!isIgnoreError(paramMap)) {
+                        handleListingFailure(dataConfig, listingFailureCount,
+                                getListingUrl(site.getWebUrl(), "sites/" + site.getId() + "/lists"), e, false);
+                        if (!isSkippableListingError(e) && !isIgnoreError(paramMap)) {
                             throw new DataStoreCrawlingException(site.getDisplayName(), "Failed to process site: " + site.getDisplayName(),
                                     e);
                         }
                     }
                 });
+                if (configMap.containsKey(LIST_FOUND) && !listFound.get()) {
+                    final String message = "Could not find the list in any site: " + getListId(paramMap);
+                    logger.warn(message);
+                    handleListingFailure(dataConfig, listingFailureCount, getListingUrl(null, "sites/*/lists/" + getListId(paramMap)),
+                            new DataStoreException(message), true);
+                }
             } else {
                 storeListBySite(dataConfig, callback, paramMap, scriptMap, defaultDataMap, configMap, executorService, client, siteId);
             }
+            handleListingFailures(dataConfig, client, listingFailureCount);
             if (logger.isDebugEnabled()) {
                 logger.debug("Shutting down thread executor.");
             }
@@ -179,6 +203,7 @@ public class SharePointListDataStore extends Microsoft365DataStore {
         } finally {
             executorService.shutdownNow();
         }
+        checkListingFailures(listingFailureCount);
     }
 
     /**
@@ -214,7 +239,22 @@ public class SharePointListDataStore extends Microsoft365DataStore {
                 logger.debug("Crawling specific list with ID: {} in site: {}", listId, site.getDisplayName());
             }
 
-            final com.microsoft.graph.models.List list = client.getList(siteId, listId);
+            final com.microsoft.graph.models.List list;
+            try {
+                list = client.getList(siteId, listId);
+            } catch (final ApiException e) {
+                // without site_id every site is asked for the list, and all but its own answer 404
+                if (e.getResponseStatusCode() != 404 || !configMap.containsKey(LIST_FOUND)) {
+                    throw e;
+                }
+                if (logger.isDebugEnabled()) {
+                    logger.debug("No list {} in site: {}", listId, site.getDisplayName());
+                }
+                return;
+            }
+            if (configMap.get(LIST_FOUND) instanceof final AtomicBoolean listFound) {
+                listFound.set(true);
+            }
             if (logger.isDebugEnabled()) {
                 logger.debug("Retrieved list: {} (ID: {}, Template: {}, IsSystem: {})", list.getDisplayName(), list.getId(),
                         list.getList() != null ? list.getList().getTemplate() : "unknown", isSystemList(list));
@@ -261,7 +301,9 @@ public class SharePointListDataStore extends Microsoft365DataStore {
                     } catch (final Exception e) {
                         logger.warn("Failed to process list: {} (ID: {}) in site: {}", list.getDisplayName(), list.getId(),
                                 site.getDisplayName(), e);
-                        if (!isIgnoreError(paramMap)) {
+                        handleListingFailure(dataConfig, getListingFailureCount(configMap),
+                                getListingUrl(list.getWebUrl(), "sites/" + siteId + "/lists/" + list.getId() + "/items"), e, false);
+                        if (!isSkippableListingError(e) && !isIgnoreError(paramMap)) {
                             throw new DataStoreCrawlingException(site.getDisplayName(), "Failed to process list: " + list.getDisplayName(),
                                     e);
                         }
