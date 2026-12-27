@@ -365,7 +365,7 @@ size=notebook.size
 | Key | Value |
 | --- | --- |
 | notebook.name | The name of the notebook. |
-| notebook.contents | The text extracted from the notebook's sections and their pages. The plugin does not request section groups. |
+| notebook.contents | The text extracted from the notebook's sections and their pages, including those in section groups, which may be nested. |
 | notebook.size | The size of the notebook content in characters. |
 | notebook.created | The time at which the notebook was created. |
 | notebook.last_modified | The last time the notebook was modified by anyone. |
@@ -1160,7 +1160,7 @@ OneNoteDataStore crawls notebooks as follows.
 
 **Content Processing Pipeline:**
 1. **Notebook Discovery**: Uses Microsoft Graph API to enumerate notebooks based on enabled crawling modes
-2. **Section Traversal**: For each notebook, retrieves the sections listed by `.../notebooks/{id}/sections`. It does not request section groups
+2. **Section Traversal**: For each notebook, retrieves the sections listed by `.../notebooks/{id}/sections`, then those of each section group listed by `.../notebooks/{id}/sectionGroups` and, recursively, by `.../sectionGroups/{id}/sectionGroups`
 3. **Page Content Extraction**: For each section, fetches all pages and their HTML content
 4. **Content Aggregation**: Extracts plain text from each page's HTML with Fess's extractor and concatenates it
 5. **Metadata Enrichment**: Captures notebook metadata including creation/modification times and access URLs
@@ -1175,7 +1175,7 @@ OneNoteDataStore crawls notebooks as follows.
 - **Concurrent Processing**: Configurable thread pool for parallel notebook processing
 - **Content Size Tracking**: The length of each notebook's extracted text is exposed as `notebook.size`
 
-Notebooks, sections, pages and page content are each fetched with their own Graph request; the
+Notebooks, section groups, sections, pages and page content are each fetched with their own Graph request; the
 plugin issues no `$batch` request anywhere.
 
 **Error Handling & Resilience:**
@@ -1198,7 +1198,7 @@ plugin issues no `$batch` request anywhere.
   the crawl could only end with nothing indexed. With `ignore_error=true` the crawl goes on and
   then ends in failure. When the credential is app-only, the failure
   names the OneNote app-only retirement and the `username`/`password` parameters that fix it
-- **Failed content download**: when the sections, pages or page content of a notebook cannot be downloaded
+- **Failed content download**: when the section groups, sections, pages or page content of a notebook cannot be downloaded
   for now - a network error, HTTP 401, 408, 429 or 5xx - the notebook is not indexed and its URL is recorded in
   the failure URL list. The other notebooks are indexed, and then the crawl ends in failure at either
   `ignore_error` setting, so that Fess does not delete old documents and the document from an earlier crawl
