@@ -37,6 +37,7 @@ import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
@@ -96,6 +97,8 @@ import com.microsoft.graph.models.OnenotePageCollectionResponse;
 import com.microsoft.graph.models.OnenoteSection;
 import com.microsoft.graph.models.OnenoteSectionCollectionResponse;
 import com.microsoft.graph.models.PermissionCollectionResponse;
+import com.microsoft.graph.models.SectionGroup;
+import com.microsoft.graph.models.SectionGroupCollectionResponse;
 import com.microsoft.graph.models.SensitivityLabel;
 import com.microsoft.graph.models.SensitivityLabelAssignment;
 import com.microsoft.graph.models.SensitivityLabelCollectionResponse;
@@ -1249,6 +1252,109 @@ public class Microsoft365Client implements Closeable {
     }
 
     /**
+     * Retrieves the section groups which are directly under a notebook.
+     *
+     * @param scope which Graph root the notebook lives under
+     * @param ownerId the user, site or group id; null means the signed-in user, and is only valid for {@link NotebookScope#USER}
+     * @param notebookId The ID of the notebook.
+     * @return A list of SectionGroup objects.
+     */
+    protected List<SectionGroup> getSectionGroups(final NotebookScope scope, final String ownerId, final String notebookId) {
+        requireOwnerId(scope, ownerId);
+        return readAllPages(url -> switch (scope) {
+        case SITE -> {
+            final var request = client.sites().bySiteId(ownerId).onenote().notebooks().byNotebookId(notebookId).sectionGroups();
+            yield url == null ? request.get() : request.withUrl(url).get();
+        }
+        case GROUP -> {
+            final var request = client.groups().byGroupId(ownerId).onenote().notebooks().byNotebookId(notebookId).sectionGroups();
+            yield url == null ? request.get() : request.withUrl(url).get();
+        }
+        case USER -> {
+            final var user = ownerId != null ? client.users().byUserId(ownerId) : client.me();
+            final var request = user.onenote().notebooks().byNotebookId(notebookId).sectionGroups();
+            yield url == null ? request.get() : request.withUrl(url).get();
+        }
+        }, SectionGroupCollectionResponse::getValue);
+    }
+
+    /**
+     * Retrieves the section groups which are directly under a section group.
+     *
+     * @param scope which Graph root the section group lives under
+     * @param ownerId the user, site or group id; null means the signed-in user, and is only valid for {@link NotebookScope#USER}
+     * @param sectionGroupId The ID of the section group.
+     * @return A list of SectionGroup objects.
+     */
+    protected List<SectionGroup> getChildSectionGroups(final NotebookScope scope, final String ownerId, final String sectionGroupId) {
+        requireOwnerId(scope, ownerId);
+        return readAllPages(url -> switch (scope) {
+        case SITE -> {
+            final var request = client.sites().bySiteId(ownerId).onenote().sectionGroups().bySectionGroupId(sectionGroupId).sectionGroups();
+            yield url == null ? request.get() : request.withUrl(url).get();
+        }
+        case GROUP -> {
+            final var request =
+                    client.groups().byGroupId(ownerId).onenote().sectionGroups().bySectionGroupId(sectionGroupId).sectionGroups();
+            yield url == null ? request.get() : request.withUrl(url).get();
+        }
+        case USER -> {
+            final var user = ownerId != null ? client.users().byUserId(ownerId) : client.me();
+            final var request = user.onenote().sectionGroups().bySectionGroupId(sectionGroupId).sectionGroups();
+            yield url == null ? request.get() : request.withUrl(url).get();
+        }
+        }, SectionGroupCollectionResponse::getValue);
+    }
+
+    /**
+     * Retrieves the sections which are directly under a section group.
+     *
+     * @param scope which Graph root the section group lives under
+     * @param ownerId the user, site or group id; null means the signed-in user, and is only valid for {@link NotebookScope#USER}
+     * @param sectionGroupId The ID of the section group.
+     * @return A list of OnenoteSection objects.
+     */
+    protected List<OnenoteSection> getSectionGroupSections(final NotebookScope scope, final String ownerId, final String sectionGroupId) {
+        requireOwnerId(scope, ownerId);
+        return readAllPages(url -> switch (scope) {
+        case SITE -> {
+            final var request = client.sites().bySiteId(ownerId).onenote().sectionGroups().bySectionGroupId(sectionGroupId).sections();
+            yield url == null ? request.get() : request.withUrl(url).get();
+        }
+        case GROUP -> {
+            final var request = client.groups().byGroupId(ownerId).onenote().sectionGroups().bySectionGroupId(sectionGroupId).sections();
+            yield url == null ? request.get() : request.withUrl(url).get();
+        }
+        case USER -> {
+            final var user = ownerId != null ? client.users().byUserId(ownerId) : client.me();
+            final var request = user.onenote().sectionGroups().bySectionGroupId(sectionGroupId).sections();
+            yield url == null ? request.get() : request.withUrl(url).get();
+        }
+        }, OnenoteSectionCollectionResponse::getValue);
+    }
+
+    /**
+     * Reads every page of a listing.
+     *
+     * @param request requests the first page when given null, otherwise the page at the given {@code @odata.nextLink}
+     * @param values the entries of a page
+     * @return the entries of all pages
+     */
+    private static <R extends BaseCollectionPaginationCountResponse, T> List<T> readAllPages(final Function<String, R> request,
+            final Function<R, List<T>> values) {
+        final List<T> list = new ArrayList<>();
+        R response = request.apply(null);
+        while (response != null && values.apply(response) != null) {
+            list.addAll(values.apply(response));
+            if (StringUtil.isEmpty(response.getOdataNextLink())) {
+                break;
+            }
+            response = request.apply(response.getOdataNextLink());
+        }
+        return list;
+    }
+
+    /**
      * Retrieves all pages within a section.
      *
      * @param scope which Graph root the section lives under
@@ -1320,6 +1426,25 @@ public class Microsoft365Client implements Closeable {
     }
 
     /**
+     * Retrieves the contents of a section group, including the section groups nested in it, as a single string.
+     *
+     * @param scope which Graph root the section group lives under
+     * @param ownerId the user, site or group id; null means the signed-in user, and is only valid for {@link NotebookScope#USER}
+     * @param sectionGroup The SectionGroup to retrieve contents from.
+     * @return A string containing the concatenated contents of the section group.
+     */
+    protected String getSectionGroupContents(final NotebookScope scope, final String ownerId, final SectionGroup sectionGroup) {
+        final List<OnenoteSection> sections = getSectionGroupSections(scope, ownerId, sectionGroup.getId());
+        Collections.reverse(sections);
+        final List<String> contents = new ArrayList<>();
+        contents.add(sectionGroup.getDisplayName());
+        sections.forEach(section -> contents.add(getSectionContents(scope, ownerId, section)));
+        getChildSectionGroups(scope, ownerId, sectionGroup.getId())
+                .forEach(child -> contents.add(getSectionGroupContents(scope, ownerId, child)));
+        return String.join("\n", contents);
+    }
+
+    /**
      * Retrieves the contents of a OneNote page as a single string.
      *
      * @param scope which Graph root the page lives under
@@ -1368,7 +1493,10 @@ public class Microsoft365Client implements Closeable {
         try {
             final List<OnenoteSection> sections = getSections(scope, ownerId, notebookId);
             Collections.reverse(sections);
-            return sections.stream().map(section -> getSectionContents(scope, ownerId, section)).collect(Collectors.joining("\n"));
+            final List<String> contents = new ArrayList<>();
+            sections.forEach(section -> contents.add(getSectionContents(scope, ownerId, section)));
+            getSectionGroups(scope, ownerId, notebookId).forEach(group -> contents.add(getSectionGroupContents(scope, ownerId, group)));
+            return String.join("\n", contents);
         } catch (final CrawlingAccessException e) {
             throw e;
         } catch (final RuntimeException e) {

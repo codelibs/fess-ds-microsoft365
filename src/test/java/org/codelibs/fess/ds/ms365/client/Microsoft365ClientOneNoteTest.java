@@ -17,6 +17,8 @@ package org.codelibs.fess.ds.ms365.client;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import java.util.Locale;
+
 import org.codelibs.fess.ds.ms365.ContentDownloadException;
 import org.codelibs.fess.ds.ms365.UnitDsTestCase;
 import org.codelibs.fess.entity.DataStoreParams;
@@ -25,6 +27,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInfo;
 
 import com.microsoft.graph.models.ChatMessageAttachment;
+import com.microsoft.kiota.ApiException;
 
 /**
  * Covers which Graph path each notebook scope resolves to.
@@ -92,6 +95,8 @@ public class Microsoft365ClientOneNoteTest extends UnitDsTestCase {
 
     private static final String NOTEBOOKS_JSON = "{\"value\":[{\"id\":\"nb1\",\"displayName\":\"Notebook One\"}]}";
 
+    private static final String NO_VALUES = "{\"value\":[]}";
+
     @Test
     public void test_getNotebookPage_siteScopeUsesSitesPath() throws Exception {
         try (GraphMockServer mock = new GraphMockServer(); Microsoft365Client client = new Microsoft365Client(dummyParams())) {
@@ -150,7 +155,8 @@ public class Microsoft365ClientOneNoteTest extends UnitDsTestCase {
         try (GraphMockServer mock = new GraphMockServer(); Microsoft365Client client = new Microsoft365Client(dummyParams())) {
             // sections for the notebook, then no pages for that section
             mock.enqueueJson("{\"value\":[{\"id\":\"sec1\",\"displayName\":\"Section One\"}]}");
-            mock.enqueueJson("{\"value\":[]}");
+            mock.enqueueJson(NO_VALUES);
+            mock.enqueueJson(NO_VALUES);
             client.client = mock.newGraphClient();
 
             client.getNotebookContent(NotebookScope.SITE, "site-1", "nb1");
@@ -181,11 +187,12 @@ public class Microsoft365ClientOneNoteTest extends UnitDsTestCase {
             // this test pins is the request path at each hop, which is decided before extraction
             // runs. The text below is deliberately not something a passing assertion would match.
             mock.enqueueContent("text/html", "<html><body>UNASSERTED-EXTRACTION-NOT-EXERCISED</body></html>");
+            mock.enqueueJson(NO_VALUES);
             client.client = mock.newGraphClient();
 
             final String content = client.getNotebookContent(NotebookScope.SITE, "site-1", "nb1");
 
-            assertEquals("sections, pages and page content must each be requested once", 3, mock.requestCount());
+            assertEquals("sections, pages, page content and section groups must each be requested once", 4, mock.requestCount());
 
             final String sectionsPath = mock.takePath();
             assertTrue("sections must come from /sites/, got " + sectionsPath,
@@ -221,11 +228,12 @@ public class Microsoft365ClientOneNoteTest extends UnitDsTestCase {
             // The body is never asserted on -- see the SITE version of this test for why
             // (extractorFactory is not wired into test_app.xml, so extraction never runs).
             mock.enqueueContent("text/html", "<html><body>UNASSERTED-EXTRACTION-NOT-EXERCISED</body></html>");
+            mock.enqueueJson(NO_VALUES);
             client.client = mock.newGraphClient();
 
             final String content = client.getNotebookContent(NotebookScope.GROUP, "group-1", "nb1");
 
-            assertEquals("sections, pages and page content must each be requested once", 3, mock.requestCount());
+            assertEquals("sections, pages, page content and section groups must each be requested once", 4, mock.requestCount());
 
             final String sectionsPath = mock.takePath();
             assertTrue("sections must come from /groups/, got " + sectionsPath,
@@ -278,9 +286,111 @@ public class Microsoft365ClientOneNoteTest extends UnitDsTestCase {
             mock.enqueueJson(sections);
             mock.enqueueJson(pages);
             mock.enqueueStatus(404, null);
+            mock.enqueueJson(NO_VALUES);
             assertTrue("the title of the page is kept",
                     client.getNotebookContent(NotebookScope.SITE, "site-1", "nb1").contains("Page One"));
         }
+    }
+
+    /** Sections may sit in section groups, which nest and whose listings are paged. */
+    @Test
+    public void test_getNotebookContent_readsNestedSectionGroupsInEveryScope() throws Exception {
+        try (GraphMockServer mock = new GraphMockServer(); Microsoft365Client client = new Microsoft365Client(dummyParams())) {
+            client.client = mock.newGraphClient();
+            for (final NotebookScope scope : NotebookScope.values()) {
+                final String root = "/" + scope.name().toLowerCase(Locale.ROOT) + "s/owner-1/onenote";
+                // the notebook: one section, and two pages of section groups
+                mock.enqueueJson(values("sec1", "Top Section"));
+                mock.enqueueJson(NO_VALUES);
+                mock.enqueueJson(values("g1", "Group One", mock.url("/next-groups")));
+                mock.enqueueJson(values("g3", "Group Three"));
+                // g1: two pages of sections, read in reverse order, and one nested group
+                mock.enqueueJson(values("sec2", "Grouped Section", mock.url("/next-sections")));
+                mock.enqueueJson(values("sec3", "Second Grouped Section"));
+                mock.enqueueJson(NO_VALUES);
+                mock.enqueueJson(NO_VALUES);
+                mock.enqueueJson(values("g2", "Group Two", mock.url("/next-child-groups")));
+                mock.enqueueJson(NO_VALUES);
+                // g2
+                mock.enqueueJson(values("sec4", "Nested Section"));
+                mock.enqueueJson(values("page4", "Nested Page"));
+                mock.enqueueContent("text/html", "<html></html>");
+                mock.enqueueJson(NO_VALUES);
+                // g3
+                mock.enqueueJson(NO_VALUES);
+                mock.enqueueJson(NO_VALUES);
+
+                final int before = mock.requestCount();
+                final String content = client.getNotebookContent(scope, "owner-1", "nb1");
+
+                for (final String text : new String[] { "Top Section", "Group One", "Grouped Section", "Second Grouped Section",
+                        "Group Two", "Nested Section", "Nested Page", "Group Three" }) {
+                    assertTrue(text + " is missing from " + content, content.contains(text));
+                }
+                assertEquals("", 16, mock.requestCount() - before);
+                for (final String path : new String[] { "/notebooks/nb1/sections", "/sections/sec1/pages", "/notebooks/nb1/sectionGroups",
+                        "/next-groups", "/sectionGroups/g1/sections", "/next-sections", "/sections/sec3/pages", "/sections/sec2/pages",
+                        "/sectionGroups/g1/sectionGroups", "/next-child-groups", "/sectionGroups/g2/sections", "/sections/sec4/pages",
+                        "/pages/page4/content", "/sectionGroups/g2/sectionGroups", "/sectionGroups/g3/sections",
+                        "/sectionGroups/g3/sectionGroups" }) {
+                    final String actual = mock.takePath();
+                    final String expected = path.startsWith("/next") ? path : root + path;
+                    assertTrue("expected " + expected + ", got " + actual, actual.startsWith(expected));
+                }
+            }
+        }
+    }
+
+    @Test
+    public void test_getNotebookContent_signedInUserSectionGroups() throws Exception {
+        try (GraphMockServer mock = new GraphMockServer(); Microsoft365Client client = new Microsoft365Client(dummyParams())) {
+            client.client = mock.newGraphClient();
+            mock.enqueueJson(NO_VALUES);
+            mock.enqueueJson(values("g1", "Group One"));
+            mock.enqueueJson(NO_VALUES);
+            mock.enqueueJson(NO_VALUES);
+
+            client.getNotebookContent(NotebookScope.USER, null, "nb1");
+
+            mock.takePath();
+            for (final String path : new String[] { "/notebooks/nb1/sectionGroups", "/sectionGroups/g1/sections",
+                    "/sectionGroups/g1/sectionGroups" }) {
+                final String actual = mock.takePath();
+                assertTrue("got " + actual, actual.startsWith("/me/onenote" + path));
+            }
+        }
+    }
+
+    /** A section group listing which cannot be read must not leave a partial notebook. */
+    @Test
+    public void test_getNotebookContent_failedSectionGroupListingIsThrown() throws Exception {
+        try (GraphMockServer mock = new GraphMockServer(); Microsoft365Client client = new Microsoft365Client(dummyParams())) {
+            client.client = mock.newGraphClient();
+            final String group = values("g1", "Group One");
+            final String firstPage = values("g1", "Group One", mock.url("/next-groups"));
+            // the responses before the failure: the notebook's groups, their next page, a group's sections and groups
+            final String[][] before = { {}, { firstPage }, { group }, { group, NO_VALUES } };
+            for (final String[] responses : before) {
+                for (final int status : new int[] { 500, 403 }) {
+                    mock.enqueueJson(NO_VALUES);
+                    for (final String response : responses) {
+                        mock.enqueueJson(response);
+                    }
+                    mock.enqueueStatus(status, null);
+                    final Class<? extends RuntimeException> expected = status == 500 ? ContentDownloadException.class : ApiException.class;
+                    assertThrows(expected, () -> client.getNotebookContent(NotebookScope.SITE, "site-1", "nb1"));
+                }
+            }
+        }
+    }
+
+    private static String values(final String id, final String name) {
+        return values(id, name, null);
+    }
+
+    private static String values(final String id, final String name, final String nextLink) {
+        return "{\"value\":[{\"id\":\"" + id + "\",\"displayName\":\"" + name + "\",\"title\":\"" + name + "\"}]"
+                + (nextLink == null ? "" : ",\"@odata.nextLink\":\"" + nextLink + "\"") + "}";
     }
 
     @Test
