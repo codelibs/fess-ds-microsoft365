@@ -156,6 +156,12 @@ public class OneNoteDataStore extends Microsoft365DataStore {
         } finally {
             executorService.shutdownNow();
         }
+
+        // returning normally would let Fess remove the documents of these notebooks
+        if (filterStats.downloadFailureCount() > 0) {
+            throw new DataStoreException(
+                    "Failed to download the content of " + filterStats.downloadFailureCount() + " notebook(s). See the failure URLs.");
+        }
     }
 
     /**
@@ -275,8 +281,8 @@ public class OneNoteDataStore extends Microsoft365DataStore {
             if (!isTargetNotebookTracked(filterStats, includePattern, excludePattern, notebook)) {
                 return;
             }
-            executorService.execute(() -> processNotebook(dataConfig, callback, paramMap, scriptMap, defaultDataMap, client,
-                    NotebookScope.SITE, ownerId, notebook, roles));
+            submitNotebook(executorService, filterStats, () -> processNotebook(dataConfig, callback, paramMap, scriptMap, defaultDataMap,
+                    client, NotebookScope.SITE, ownerId, notebook, roles));
         });
     }
 
@@ -321,8 +327,8 @@ public class OneNoteDataStore extends Microsoft365DataStore {
                     if (logger.isDebugEnabled()) {
                         logger.debug("Processing notebook: {} for user: {}", notebook.getDisplayName(), user.getDisplayName());
                     }
-                    executorService.execute(() -> processNotebook(dataConfig, callback, paramMap, scriptMap, defaultDataMap, client,
-                            NotebookScope.USER, user.getId(), notebook, roles));
+                    submitNotebook(executorService, filterStats, () -> processNotebook(dataConfig, callback, paramMap, scriptMap,
+                            defaultDataMap, client, NotebookScope.USER, user.getId(), notebook, roles));
                 });
             } catch (final ApiException e) {
                 logger.warn("Failed to retrieve notebooks for user: {} (ID: {})", user.getDisplayName(), user.getId(), e);
@@ -371,8 +377,8 @@ public class OneNoteDataStore extends Microsoft365DataStore {
                     if (logger.isDebugEnabled()) {
                         logger.debug("Processing notebook: {} for group: {}", notebook.getDisplayName(), group.getDisplayName());
                     }
-                    executorService.execute(() -> processNotebook(dataConfig, callback, paramMap, scriptMap, defaultDataMap, client,
-                            NotebookScope.GROUP, group.getId(), notebook, roles));
+                    submitNotebook(executorService, filterStats, () -> processNotebook(dataConfig, callback, paramMap, scriptMap,
+                            defaultDataMap, client, NotebookScope.GROUP, group.getId(), notebook, roles));
                 });
             } catch (final DataStoreException e) {
                 // getNotebooks throws this to abort the crawl when ignore_error is off. The net
@@ -384,6 +390,20 @@ public class OneNoteDataStore extends Microsoft365DataStore {
             }
         });
 
+    }
+
+    /**
+     * Submits a notebook, counting it if its content could not be downloaded.
+     */
+    private void submitNotebook(final ExecutorService executorService, final NotebookFilterStats filterStats, final Runnable task) {
+        executorService.execute(() -> {
+            try {
+                task.run();
+            } catch (final ContentDownloadException e) {
+                // already recorded as a failure URL
+                filterStats.recordDownloadFailure();
+            }
+        });
     }
 
     /**
@@ -399,6 +419,7 @@ public class OneNoteDataStore extends Microsoft365DataStore {
      * @param ownerId The user, site or group ID.
      * @param notebook The notebook.
      * @param roles The roles.
+     * @throws ContentDownloadException if the content could not be downloaded, after it was recorded as a failure URL
      */
     protected void processNotebook(final DataConfig dataConfig, final IndexUpdateCallback callback, final DataStoreParams paramMap,
             final Map<String, String> scriptMap, final Map<String, Object> defaultDataMap, final Microsoft365Client client,
@@ -488,6 +509,9 @@ public class OneNoteDataStore extends Microsoft365DataStore {
             logger.warn("Crawling Access Exception for notebook: {} (ID: {}, URL: {})", notebook.getDisplayName(), notebook.getId(),
                     failureUrlOf(url, notebook), e);
             handleCrawlingException(dataConfig, crawlerStatsHelper, statsKey, failureUrlOf(url, notebook), e);
+            if (e instanceof final ContentDownloadException downloadException) {
+                throw downloadException;
+            }
         } catch (final Throwable t) {
             logger.warn("Processing exception for notebook: {} (ID: {}, URL: {})", notebook.getDisplayName(), notebook.getId(),
                     failureUrlOf(url, notebook), t);
@@ -717,18 +741,30 @@ public class OneNoteDataStore extends Microsoft365DataStore {
     }
 
     /**
-     * Per-crawl notebook include/exclude filter counters, shared across the SITE, USER and GROUP
+     * Per-crawl counters of the include/exclude filters and of failed downloads, shared across the SITE, USER and GROUP
      * scopes of a single {@link #storeData} call so it can warn exactly once if a configured
      * pattern matched no notebooks anywhere, instead of once per skipped notebook.
      */
     protected static final class NotebookFilterStats {
         private final AtomicInteger seen = new AtomicInteger();
         private final AtomicInteger admitted = new AtomicInteger();
+        private final AtomicInteger downloadFailures = new AtomicInteger();
 
         /**
          * Default constructor.
          */
         NotebookFilterStats() {
+        }
+
+        private void recordDownloadFailure() {
+            downloadFailures.incrementAndGet();
+        }
+
+        /**
+         * @return the number of notebooks whose content could not be downloaded
+         */
+        int downloadFailureCount() {
+            return downloadFailures.get();
         }
 
         private void recordSeen() {

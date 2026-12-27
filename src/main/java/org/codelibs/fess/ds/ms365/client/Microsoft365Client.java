@@ -672,6 +672,31 @@ public class Microsoft365Client implements Closeable {
     }
 
     /**
+     * Whether a failed request may succeed later. A 4xx answer such as 404 (deleted) or 403 (not shared with
+     * this account) is not such a failure, except for 401, 408 and 429.
+     *
+     * @param e why the request failed
+     * @return true if the request may succeed later
+     */
+    public static boolean isTransientFailure(final Throwable e) {
+        if (e instanceof final ApiException apiException) {
+            final int status = apiException.getResponseStatusCode();
+            return status < 400 || status >= 500 || status == 401 || status == 408 || status == 429;
+        }
+        return true;
+    }
+
+    /**
+     * Throws {@code e} when it is a download which failed for now. Content which is not there for this account
+     * at all is left to the caller, which indexes the document without it.
+     */
+    private static void rethrowTransientDownloadFailure(final Exception e) {
+        if (e instanceof final ContentDownloadException downloadException && isTransientFailure(downloadException.getCause())) {
+            throw downloadException;
+        }
+    }
+
+    /**
      * Retrieves the permissions for a drive item.
      *
      * @param driveId The ID of the drive.
@@ -1258,18 +1283,19 @@ public class Microsoft365Client implements Closeable {
         requireOwnerId(scope, ownerId);
         final StringBuilder sb = new StringBuilder();
         sb.append(page.getTitle()).append('\n');
-        try (final InputStream in = switch (scope) {
+        try (final InputStream in = download(() -> switch (scope) {
         case SITE -> client.sites().bySiteId(ownerId).onenote().pages().byOnenotePageId(page.getId()).content().get();
         case GROUP -> client.groups().byGroupId(ownerId).onenote().pages().byOnenotePageId(page.getId()).content().get();
         case USER -> ownerId != null ? client.users().byUserId(ownerId).onenote().pages().byOnenotePageId(page.getId()).content().get()
                 : client.me().onenote().pages().byOnenotePageId(page.getId()).content().get();
-        }) {
+        })) {
             sb.append(ComponentUtil.getExtractorFactory()
                     .builder(in, Collections.emptyMap())
                     .maxContentLength(maxContentLength)
                     .extract()
                     .getContent());
         } catch (final Exception e) {
+            rethrowTransientDownloadFailure(e);
             if (!ComponentUtil.getFessConfig().isCrawlerIgnoreContentException()) {
                 throw new DataStoreCrawlingException(page.getTitle(), "Failed to get contents: " + page.getId(), e);
             }
@@ -1291,9 +1317,19 @@ public class Microsoft365Client implements Closeable {
      * @return A string containing the concatenated contents of the notebook.
      */
     public String getNotebookContent(final NotebookScope scope, final String ownerId, final String notebookId) {
-        final List<OnenoteSection> sections = getSections(scope, ownerId, notebookId);
-        Collections.reverse(sections);
-        return sections.stream().map(section -> getSectionContents(scope, ownerId, section)).collect(Collectors.joining("\n"));
+        try {
+            final List<OnenoteSection> sections = getSections(scope, ownerId, notebookId);
+            Collections.reverse(sections);
+            return sections.stream().map(section -> getSectionContents(scope, ownerId, section)).collect(Collectors.joining("\n"));
+        } catch (final CrawlingAccessException e) {
+            throw e;
+        } catch (final RuntimeException e) {
+            // a section or page listing which failed is a failed download too
+            if (isTransientFailure(e)) {
+                throw new ContentDownloadException(e);
+            }
+            throw e;
+        }
     }
 
     /**
@@ -2097,7 +2133,7 @@ public class Microsoft365Client implements Closeable {
                 .replaceFirst("=+$", StringUtil.EMPTY)
                 .replace('/', '_')
                 .replace('+', '-');
-        try (InputStream in = client.shares().bySharedDriveItemId(id).driveItem().content().get()) {
+        try (InputStream in = download(() -> client.shares().bySharedDriveItemId(id).driveItem().content().get())) {
             return ComponentUtil.getExtractorFactory()
                     .builder(in, null)
                     .filename(attachment.getName())
@@ -2105,6 +2141,7 @@ public class Microsoft365Client implements Closeable {
                     .extract()
                     .getContent();
         } catch (final Exception e) {
+            rethrowTransientDownloadFailure(e);
             if (!ComponentUtil.getFessConfig().isCrawlerIgnoreContentException()) {
                 throw new CrawlingAccessException(e);
             }

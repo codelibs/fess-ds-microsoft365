@@ -15,6 +15,7 @@
  */
 package org.codelibs.fess.ds.ms365;
 
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
@@ -58,6 +59,7 @@ import org.codelibs.fess.opensearch.config.exentity.DataConfig;
 import org.codelibs.fess.util.ComponentUtil;
 
 import com.microsoft.graph.models.ChatMessage;
+import com.microsoft.graph.models.ChatMessageAttachment;
 import com.microsoft.graph.models.Channel;
 import com.microsoft.graph.models.ConversationMember;
 import com.microsoft.graph.models.Group;
@@ -1814,5 +1816,93 @@ public class TeamsDataStoreTest extends UnitDsTestCase {
                 final String channelId, final String messageId) {
             // No replies in this fixture.
         }
+    }
+
+    /**
+     * A message whose attachment cannot be downloaded must not replace the document of an earlier crawl. The
+     * other messages are indexed, its replies are still listed, and the crawl ends in failure so that Fess does
+     * not delete the old document.
+     */
+    @Test
+    public void test_storeData_failedAttachmentDownloadFailsTheCrawlAfterTheOtherMessages() {
+        for (final String ignoreError : List.of("false", "true")) {
+            final CapturingFailureUrlService failureUrlService = CapturingFailureUrlService.empty();
+            registerPermissionHelper();
+            registerCrawlerStatsHelper();
+
+            final Microsoft365Client client = mock(Microsoft365Client.class);
+            final Group group = new Group();
+            group.setId("team-1");
+            when(client.getGroupById("team-1")).thenReturn(group);
+            final Channel channel = new Channel();
+            channel.setId("channel-1");
+            when(client.getChannelById("team-1", "channel-1")).thenReturn(channel);
+            final List<ChatMessage> messages = List.of(messageWithAttachment("msg-1"), messageWithAttachment("msg-2"));
+            doAnswer(invocation -> {
+                final Consumer<ChatMessage> consumer = invocation.getArgument(1);
+                messages.forEach(consumer);
+                return null;
+            }).when(client).getTeamMessages(any(), any(), eq("team-1"), eq("channel-1"));
+            when(client.getAttachmentContent(messages.get(0).getAttachments().get(0)))
+                    .thenThrow(new ContentDownloadException(new IllegalStateException("broken")));
+            when(client.getAttachmentContent(messages.get(1).getAttachments().get(0))).thenReturn("text");
+
+            final TeamsDataStore testDataStore = new TeamsDataStore() {
+                @Override
+                protected Microsoft365Client createClient(final DataStoreParams paramMap) {
+                    return client;
+                }
+
+                @Override
+                protected Object convertValue(final String scriptType, final String template, final Map<String, Object> resultMap) {
+                    return ((Map<?, ?>) resultMap.get("message")).get("web_url");
+                }
+            };
+            final List<Object> indexed = new ArrayList<>();
+            final DataStoreParams paramMap = new DataStoreParams();
+            paramMap.put("team_id", "team-1");
+            paramMap.put("channel_id", "channel-1");
+            paramMap.put("ignore_error", ignoreError);
+
+            final DataStoreException e =
+                    assertThrows(DataStoreException.class, () -> testDataStore.storeData(new DataConfig(), new IndexUpdateCallback() {
+                        @Override
+                        public void store(final DataStoreParams params, final Map<String, Object> dataMap) {
+                            indexed.add(dataMap.get("url"));
+                        }
+
+                        @Override
+                        public long getDocumentSize() {
+                            return 0;
+                        }
+
+                        @Override
+                        public long getExecuteTime() {
+                            return 0;
+                        }
+
+                        @Override
+                        public void commit() {
+                            // do nothing
+                        }
+                    }, paramMap, new HashMap<>(Map.of("url", "message.web_url")), new HashMap<>()));
+
+            assertTrue(e.getMessage(), e.getMessage().contains("1 message(s)"));
+            assertEquals(List.of("https://example.com/msg-2"), indexed);
+            assertEquals(1, failureUrlService.getStoredFailures().size());
+            assertEquals("https://example.com/msg-1", failureUrlService.getStoredFailures().get(0).url());
+            verify(client).getTeamReplyMessages(any(), any(), eq("team-1"), eq("channel-1"), eq("msg-1"));
+        }
+    }
+
+    private static ChatMessage messageWithAttachment(final String id) {
+        final ChatMessage message = new ChatMessage();
+        message.setId(id);
+        message.setWebUrl("https://example.com/" + id);
+        final ChatMessageAttachment attachment = new ChatMessageAttachment();
+        attachment.setId("attachment-of-" + id);
+        attachment.setName(id + ".txt");
+        message.setAttachments(new ArrayList<>(List.of(attachment)));
+        return message;
     }
 }

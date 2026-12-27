@@ -817,7 +817,8 @@ public class OneDriveDataStore extends Microsoft365DataStore {
             callback.store(localParams, dataMap);
             crawlerStatsHelper.record(statsKey, StatsAction.FINISHED);
         } catch (final CrawlingAccessException e) {
-            if (e instanceof ContentDownloadException) {
+            // a file which cannot be downloaded at all, such as one flagged as malware, does not fail the crawl
+            if (e instanceof ContentDownloadException && Microsoft365Client.isTransientFailure(e.getCause())) {
                 ((AtomicInteger) configMap.get(FAILED_DOWNLOAD_COUNT)).incrementAndGet();
             }
             logger.warn("Crawling Access Exception at : {}", item.getWebUrl(), e);
