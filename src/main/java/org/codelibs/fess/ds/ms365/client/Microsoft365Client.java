@@ -16,10 +16,14 @@
 package org.codelibs.fess.ds.ms365.client;
 
 import java.io.Closeable;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
@@ -33,6 +37,7 @@ import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 import org.apache.commons.lang3.builder.ToStringBuilder;
@@ -42,6 +47,7 @@ import org.codelibs.core.CoreLibConstants;
 import org.codelibs.core.lang.StringUtil;
 import org.codelibs.core.stream.StreamUtil;
 import org.codelibs.fess.crawler.exception.CrawlingAccessException;
+import org.codelibs.fess.ds.ms365.ContentDownloadException;
 import org.codelibs.fess.entity.DataStoreParams;
 import org.codelibs.fess.exception.DataStoreCrawlingException;
 import org.codelibs.fess.exception.DataStoreException;
@@ -632,6 +638,36 @@ public class Microsoft365Client implements Closeable {
         } catch (final Exception e) {
             logger.error("Failed to get drive content - Drive ID: {}, Item ID: {}", driveId, itemId, e);
             throw e;
+        }
+    }
+
+    /**
+     * Reads all the content returned by {@code request} into a temporary file before it is used, so that a
+     * failed download is not taken for content whose text cannot be extracted.
+     *
+     * @param request the Graph request which returns the content
+     * @return the downloaded content; closing the stream deletes the temporary file
+     * @throws ContentDownloadException if the content could not be downloaded
+     */
+    public static InputStream download(final Supplier<InputStream> request) {
+        File file = null;
+        boolean downloaded = false;
+        try {
+            file = File.createTempFile("fess-ds-ms365-", ".tmp");
+            try (InputStream in = request.get()) {
+                if (in != null) {
+                    Files.copy(in, file.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                }
+            }
+            final InputStream content = Files.newInputStream(file.toPath(), StandardOpenOption.DELETE_ON_CLOSE);
+            downloaded = true;
+            return content;
+        } catch (final Exception e) {
+            throw new ContentDownloadException(e);
+        } finally {
+            if (!downloaded && file != null) {
+                file.delete();
+            }
         }
     }
 

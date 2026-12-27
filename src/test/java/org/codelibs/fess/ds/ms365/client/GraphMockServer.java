@@ -29,6 +29,7 @@ import okhttp3.OkHttpClient;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
 import okhttp3.mockwebserver.RecordedRequest;
+import okhttp3.mockwebserver.SocketPolicy;
 
 /**
  * Wraps a MockWebServer and hands out GraphServiceClient instances pointed at it,
@@ -70,6 +71,14 @@ public class GraphMockServer implements AutoCloseable {
      */
     public void enqueueContent(final String contentType, final String body) {
         server.enqueue(new MockResponse().setResponseCode(200).setHeader("Content-Type", contentType).setBody(body));
+    }
+
+    /** Queues a 200 response whose connection is closed before the whole body is sent. */
+    public void enqueueBrokenContent(final String body) {
+        server.enqueue(new MockResponse().setResponseCode(200)
+                .setHeader("Content-Type", "application/octet-stream")
+                .setBody(body)
+                .setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY));
     }
 
     /**

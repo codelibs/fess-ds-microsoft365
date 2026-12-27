@@ -26,7 +26,12 @@ import static org.mockito.Mockito.when;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInfo;
 
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.SequenceInputStream;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -35,6 +40,7 @@ import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 import org.apache.logging.log4j.Level;
@@ -1743,6 +1749,120 @@ public class OneDriveDataStoreTest extends UnitDsTestCase {
         user.setDisplayName(id);
         user.setAssignedLicenses(List.of(new AssignedLicense()));
         return user;
+    }
+
+    // ===== failed downloads =====
+
+    /**
+     * A failed download must not be indexed as empty content, which would replace the document of an
+     * earlier crawl. Fess deletes the documents a crawl did not index again only when the crawl
+     * returns normally, so the crawl fails after the other files are indexed, and neither
+     * {@code ignore_error} nor {@code crawler.ignore.content.exception} turns it into a successful one.
+     */
+    @Test
+    public void test_storeData_failedDownloadFailsTheCrawlAfterTheOtherFiles() {
+        final List<Supplier<InputStream>> failures = List.of(() -> {
+            throw new ApiException("service unavailable");
+        }, () -> new SequenceInputStream(new ByteArrayInputStream("partial".getBytes()), new InputStream() {
+            @Override
+            public int read() throws IOException {
+                throw new IOException("unexpected end of stream");
+            }
+        }));
+        for (final Supplier<InputStream> failure : failures) {
+            for (final String ignoreError : List.of("false", "true")) {
+                final CapturingFailureUrlService failureUrlService = CapturingFailureUrlService.empty();
+                final Microsoft365Client client = driveClient("item-1", "item-2");
+                when(client.getDriveContent("drive-1", "item-1")).thenAnswer(invocation -> failure.get());
+                when(client.getDriveContent("drive-1", "item-2")).thenAnswer(invocation -> new ByteArrayInputStream("text".getBytes()));
+                final List<Object> indexed = new ArrayList<>();
+
+                final DataStoreException e = assertThrows(DataStoreException.class, () -> crawlDrive(client, ignoreError, indexed));
+
+                assertTrue(e.getMessage(), e.getMessage().contains("1 file(s)"));
+                assertEquals("only the downloaded file is indexed", List.of("https://example.com/item-2"), indexed);
+                assertEquals(1, failureUrlService.getStoredFailures().size());
+                assertEquals("https://example.com/item-1", failureUrlService.getStoredFailures().get(0).url());
+            }
+        }
+    }
+
+    /** A file whose text cannot be extracted is still indexed without content, as before. */
+    @Test
+    public void test_storeData_failedExtractionIsIndexedWithoutContent() {
+        final CapturingFailureUrlService failureUrlService = CapturingFailureUrlService.empty();
+        final Microsoft365Client client = driveClient("item-1");
+        // extractorFactory is not defined in test_app.xml, so every extraction fails
+        when(client.getDriveContent("drive-1", "item-1")).thenAnswer(invocation -> new ByteArrayInputStream("broken".getBytes()));
+        final List<Object> indexed = new ArrayList<>();
+
+        crawlDrive(client, "false", indexed);
+
+        assertEquals(List.of("https://example.com/item-1"), indexed);
+        assertTrue(failureUrlService.getStoredFailures().isEmpty());
+    }
+
+    /** A client for one drive, {@code drive-1}, holding the given files. */
+    private static Microsoft365Client driveClient(final String... itemIds) {
+        final Microsoft365Client client = mock(Microsoft365Client.class);
+        when(client.getDrive("drive-1")).thenReturn(drive("drive-1"));
+        final DriveItemCollectionResponse response = new DriveItemCollectionResponse();
+        response.setValue(Arrays.stream(itemIds).map(id -> {
+            final DriveItem item = new DriveItem();
+            item.setId(id);
+            item.setName(id + ".txt");
+            item.setWebUrl("https://example.com/" + id);
+            final com.microsoft.graph.models.File file = new com.microsoft.graph.models.File();
+            file.setMimeType("text/plain");
+            item.setFile(file);
+            return item;
+        }).collect(Collectors.toList()));
+        when(client.getDriveItemPage("drive-1", null)).thenReturn(response);
+        return client;
+    }
+
+    private static void crawlDrive(final Microsoft365Client client, final String ignoreError, final List<Object> indexedUrls) {
+        registerDriveItemProcessingComponents();
+        final TestablePermissionHelper permissionHelper = new TestablePermissionHelper();
+        permissionHelper.useSystemHelper(ComponentUtil.getSystemHelper());
+        ComponentUtil.register(permissionHelper, "permissionHelper");
+
+        final OneDriveDataStore testDataStore = new OneDriveDataStore() {
+            @Override
+            protected Microsoft365Client createClient(final DataStoreParams paramMap) {
+                return client;
+            }
+
+            @Override
+            protected UrlFilter getUrlFilter(final DataStoreParams paramMap) {
+                return null;
+            }
+
+            @Override
+            protected List<String> getDriveItemPermissions(final Microsoft365Client client, final String driveId, final DriveItem item,
+                    final DataStoreParams paramMap) {
+                return new ArrayList<>();
+            }
+
+            @Override
+            protected Object convertValue(final String scriptType, final String template, final Map<String, Object> resultMap) {
+                return ((Map<?, ?>) resultMap.get(FILE)).get(FILE_URL);
+            }
+        };
+
+        final DataStoreParams paramMap = new DataStoreParams();
+        paramMap.put("drive_id", "drive-1");
+        paramMap.put("shared_documents_drive_crawler", "false");
+        paramMap.put("user_drive_crawler", "false");
+        paramMap.put("group_drive_crawler", "false");
+        paramMap.put("ignore_error", ignoreError);
+
+        testDataStore.storeData(new DataConfig(), new TestCallback() {
+            @Override
+            void test(final DataStoreParams params, final Map<String, Object> dataMap) {
+                indexedUrls.add(dataMap.get("url"));
+            }
+        }, paramMap, new HashMap<>(Map.of("url", "file.url")), new HashMap<>());
     }
 
     static abstract class TestCallback implements IndexUpdateCallback {
