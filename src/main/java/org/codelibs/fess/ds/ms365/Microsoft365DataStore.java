@@ -224,6 +224,7 @@ public abstract class Microsoft365DataStore extends AbstractDataStore {
      *
      * @param executorService The pool to shut down.
      * @param paramMap The data store parameters.
+     * @throws DataStoreException if the tasks did not finish in time
      */
     protected void shutdownExecutor(final ReportingExecutor executorService, final DataStoreParams paramMap) {
         executorService.shutdown();
@@ -235,6 +236,9 @@ public abstract class Microsoft365DataStore extends AbstractDataStore {
                                 + "cancelled, and the documents they would have produced are missing from this crawl. Raise {} for a "
                                 + "large tenant.",
                         getName(), executorService.getActiveCount(), executorService.getQueue().size(), timeout, EXECUTOR_SHUTDOWN_TIMEOUT);
+                // returning normally would let Fess remove the documents of the cancelled tasks
+                throw new DataStoreException("The crawling tasks did not finish within " + timeout
+                        + " seconds, so the crawl is incomplete. Increase " + EXECUTOR_SHUTDOWN_TIMEOUT + " for a large tenant.");
             }
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
