@@ -580,7 +580,7 @@ role=mail.roles
 | Parameter | Description | Default | Example |
 |-----------|-------------|---------|----------|
 | `number_of_threads` | Concurrent crawling threads | `1` | `3` |
-| `executor_shutdown_timeout` | How long to wait for submitted crawling tasks to finish, in whole seconds. Whatever has not finished by then is cancelled and its documents are missing from the crawl, which is reported at `ERROR` - see below. Raise it for a large tenant. A value that is not a positive whole number keeps this default and logs a `WARN`. | `60` | `600` |
+| `executor_shutdown_timeout` | How long to wait for submitted crawling tasks to finish, in whole seconds. Whatever has not finished by then is cancelled, which is reported at `ERROR`, and the crawl fails - see below. Raise it for a large tenant. A task of Teams covers a whole channel, and one of OneNote a whole notebook, so these can run long: raise it for those DataStores. A value that is not a positive whole number keeps this default and logs a `WARN`. | `60` | `600` |
 | `ignore_error` | Continue on errors. What "errors" means differs by DataStore - see below | `false` | `true` |
 | `include_pattern` | Regex pattern for inclusion - semantics differ by DataStore, see below | - | `.*\.pdf$` |
 | `exclude_pattern` | Regex pattern for exclusion - semantics differ by DataStore, see below | - | `.*temp.*` |
@@ -851,13 +851,15 @@ without the `Authorization` header.
 
 Every DataStore in this plugin shuts down its crawling thread pool through one shared helper,
 which can log two kinds of `ERROR`. In Fess, `ERROR` from `org.codelibs` is wired to
-notifications. Both are bounded at one line per crawl.
+notifications. The plugin logs each of them at most once per crawl. A crawl whose wait expired also
+fails, so Fess logs an `ERROR` of its own, `Failed to process a data crawling`, in addition.
 
 - `<name>: N crawling task(s) were still running and M had not started after T seconds. They are
   about to be cancelled, and the documents they would have produced are missing from this crawl.
   Raise executor_shutdown_timeout for a large tenant.` - the wait configured by
   `executor_shutdown_timeout` expired while tasks were still queued or in flight; those tasks are
-  cancelled and their documents never get produced. Raising
+  cancelled, their documents never get produced, and the crawl fails, so Fess does not delete the
+  documents of the previous crawls as stale. Raising
   `executor_shutdown_timeout` is the direct fix; `number_of_threads` is the other lever, but note
   that it is capped (see below), and the effective value sets both the pool size and the queue
   capacity - so at most `2 x` the *effective* thread count can be running or queued when the wait

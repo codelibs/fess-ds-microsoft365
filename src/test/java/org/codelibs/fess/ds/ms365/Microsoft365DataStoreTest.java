@@ -15,6 +15,7 @@
  */
 package org.codelibs.fess.ds.ms365;
 
+import org.codelibs.fess.exception.DataStoreException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInfo;
 
@@ -452,10 +453,11 @@ public class Microsoft365DataStoreTest extends UnitDsTestCase {
             paramMap.put("executor_shutdown_timeout", "1");
 
             final long started = System.nanoTime();
-            final List<LogEvent> reports = captureDataStoreReports(() -> dataStore.shutdownExecutor(executor, paramMap));
+            final List<LogEvent> reports = captureDataStoreReports(() -> org.junit.jupiter.api.Assertions
+                    .assertThrows(DataStoreException.class, () -> dataStore.shutdownExecutor(executor, paramMap)));
             final long elapsedSeconds = (System.nanoTime() - started) / 1_000_000_000L;
 
-            // it must wait the configured period and return rather than hang or throw
+            // it must wait the configured period and fail the crawl rather than hang
             assertTrue("expected roughly the configured 1s wait but took " + elapsedSeconds + "s", elapsedSeconds < 10L);
             assertEquals("the unfinished tasks must be reported once, got " + messagesOf(reports), 1, reports.size());
             assertEquals("an unfinished crawl is an operator-visible failure", Level.ERROR, reports.get(0).getLevel());
