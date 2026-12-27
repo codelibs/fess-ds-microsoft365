@@ -305,4 +305,18 @@ public class Microsoft365ClientOneNoteTest extends UnitDsTestCase {
             }
         }
     }
+
+    @Test
+    public void test_getNotebookPageByNextLink_requestsTheGivenUrlInEveryScope() throws Exception {
+        try (GraphMockServer mock = new GraphMockServer(); Microsoft365Client client = new Microsoft365Client(dummyParams())) {
+            client.client = mock.newGraphClient();
+            for (final NotebookScope scope : NotebookScope.values()) {
+                mock.enqueueJson(NOTEBOOKS_JSON);
+
+                client.getNotebookPageByNextLink(scope, "owner-1", mock.url("/next?$skiptoken=" + scope));
+
+                assertEquals("", "/next?$skiptoken=" + scope, mock.takePath());
+            }
+        }
+    }
 }

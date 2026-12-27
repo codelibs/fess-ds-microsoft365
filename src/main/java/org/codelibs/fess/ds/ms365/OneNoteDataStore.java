@@ -564,8 +564,8 @@ public class OneNoteDataStore extends Microsoft365DataStore {
         }
 
         try {
-            final NotebookCollectionResponse response = client.getNotebookPage(scope, ownerId);
-            if (response.getValue() != null) {
+            NotebookCollectionResponse response = client.getNotebookPage(scope, ownerId);
+            while (response != null && response.getValue() != null) {
                 if (logger.isDebugEnabled()) {
                     logger.debug("Retrieved {} notebooks for {} {}", response.getValue().size(), scope, ownerId);
                 }
@@ -576,8 +576,10 @@ public class OneNoteDataStore extends Microsoft365DataStore {
                     }
                     consumer.accept(notebook);
                 });
-            } else if (logger.isDebugEnabled()) {
-                logger.debug("No notebooks found for {} {}", scope, ownerId);
+                if (StringUtil.isBlank(response.getOdataNextLink())) {
+                    break;
+                }
+                response = client.getNotebookPageByNextLink(scope, ownerId, response.getOdataNextLink());
             }
         } catch (final ApiException e) {
             if (e.getResponseStatusCode() == 404) {

@@ -2136,4 +2136,21 @@ public class OneNoteDataStoreTest extends UnitDsTestCase {
         notebook.setLinks(links);
         return notebook;
     }
+
+    @Test
+    public void test_getNotebooks_followsNextLink() {
+        final Microsoft365Client client = mock(Microsoft365Client.class);
+        final NotebookCollectionResponse first = new NotebookCollectionResponse();
+        first.setValue(List.of(notebookOf("notebook-1")));
+        first.setOdataNextLink("https://graph.microsoft.com/v1.0/next");
+        final NotebookCollectionResponse second = new NotebookCollectionResponse();
+        second.setValue(List.of(notebookOf("notebook-2")));
+        when(client.getNotebookPage(NotebookScope.GROUP, "group-1")).thenReturn(first);
+        when(client.getNotebookPageByNextLink(NotebookScope.GROUP, "group-1", "https://graph.microsoft.com/v1.0/next")).thenReturn(second);
+        final List<String> ids = new ArrayList<>();
+
+        dataStore.getNotebooks(client, new DataStoreParams(), NotebookScope.GROUP, "group-1", notebook -> ids.add(notebook.getId()));
+
+        assertEquals(List.of("notebook-1", "notebook-2"), ids);
+    }
 }
