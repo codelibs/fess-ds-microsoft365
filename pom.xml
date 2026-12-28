@@ -18,10 +18,10 @@
 		<relativePath />
 	</parent>
 	<properties>
-		<azure.core.version>1.59.1</azure.core.version>
-		<azure.identity.version>1.18.6</azure.identity.version>
-		<azure.core.http.netty.version>1.16.7</azure.core.http.netty.version>
-		<microsoft.graph.version>6.70.0</microsoft.graph.version>
+		<azure.core.version>1.62.0</azure.core.version>
+		<azure.identity.version>1.19.1</azure.identity.version>
+		<azure.core.http.netty.version>1.18.0</azure.core.http.netty.version>
+		<microsoft.graph.version>6.76.0</microsoft.graph.version>
 	</properties>
 	<build>
 		<plugins>
@@ -313,7 +313,7 @@
 		<dependency>
 			<groupId>org.mockito</groupId>
 			<artifactId>mockito-core</artifactId>
-			<version>5.17.0</version>
+			<version>5.25.0</version>
 			<scope>test</scope>
 		</dependency>
 	</dependencies>
