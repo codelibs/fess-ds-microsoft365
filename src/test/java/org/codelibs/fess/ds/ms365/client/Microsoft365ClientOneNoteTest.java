@@ -377,8 +377,32 @@ public class Microsoft365ClientOneNoteTest extends UnitDsTestCase {
                         mock.enqueueJson(response);
                     }
                     mock.enqueueStatus(status, null);
-                    final Class<? extends RuntimeException> expected = status == 500 ? ContentDownloadException.class : ApiException.class;
+                    // a failure after the first page does not mean the listing is gone or not shared
+                    final boolean laterPage = responses.length == 1 && firstPage.equals(responses[0]);
+                    final Class<? extends RuntimeException> expected =
+                            status == 500 || laterPage ? ContentDownloadException.class : ApiException.class;
                     assertThrows(expected, () -> client.getNotebookContent(NotebookScope.SITE, "site-1", "nb1"));
+                }
+            }
+        }
+    }
+
+    /** A listing which fails after its first page is read again by a later crawl, so the old document is kept. */
+    @Test
+    public void test_getNotebookContent_failedLaterPageIsAFailedDownload() throws Exception {
+        try (GraphMockServer mock = new GraphMockServer(); Microsoft365Client client = new Microsoft365Client(dummyParams())) {
+            client.client = mock.newGraphClient();
+            final String sections = values("sec1", "Section One", mock.url("/next-sections"));
+            final String pages = values("page1", "Page One", mock.url("/next-pages"));
+            // the responses before the failure: the next page of sections, then the next page of pages
+            final String[][] before = { { sections }, { values("sec1", "Section One"), pages } };
+            for (final String[] responses : before) {
+                for (final int status : new int[] { 403, 404 }) {
+                    for (final String response : responses) {
+                        mock.enqueueJson(response);
+                    }
+                    mock.enqueueStatus(status, null);
+                    assertThrows(ContentDownloadException.class, () -> client.getNotebookContent(NotebookScope.SITE, "site-1", "nb1"));
                 }
             }
         }
