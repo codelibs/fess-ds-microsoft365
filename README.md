@@ -1204,7 +1204,11 @@ plugin issues no `$batch` request anywhere.
   `ignore_error` setting, so that Fess does not delete old documents and the document from an earlier crawl
   stays. While a notebook keeps failing, documents of removed notebooks are not deleted either; an
   `exclude_pattern` matching its name takes it out of the crawl. A page whose content is answered with another
-  status, such as 404, is left out of its notebook
+  status, such as 404, is left out of its notebook. A section group, section or page listing
+  whose first page is answered with such a status, for example 403 or 404, instead fails the whole notebook: it
+  is not indexed and its URL is recorded in the failure URL list, but the crawl can still succeed, so the document
+  from an earlier crawl is then deleted. A failure after the first page of such a listing, whatever its status,
+  counts as a failed download
 
 **Content Metadata Fields:**
 Scripts receive the following notebook metadata:

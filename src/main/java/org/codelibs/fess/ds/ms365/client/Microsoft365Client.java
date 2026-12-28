@@ -1233,7 +1233,7 @@ public class Microsoft365Client implements Closeable {
             }
             // Request the next page using the nextLink URL
             final String nextLink = response.getOdataNextLink();
-            response = switch (scope) {
+            response = nextPage(() -> switch (scope) {
             case SITE -> client.sites().bySiteId(ownerId).onenote().notebooks().byNotebookId(notebookId).sections().withUrl(nextLink).get();
             case GROUP -> client.groups()
                     .byGroupId(ownerId)
@@ -1246,7 +1246,7 @@ public class Microsoft365Client implements Closeable {
             case USER -> ownerId != null
                     ? client.users().byUserId(ownerId).onenote().notebooks().byNotebookId(notebookId).sections().withUrl(nextLink).get()
                     : client.me().onenote().notebooks().byNotebookId(notebookId).sections().withUrl(nextLink).get();
-            };
+            });
         }
         return sections;
     }
@@ -1349,7 +1349,8 @@ public class Microsoft365Client implements Closeable {
             if (StringUtil.isEmpty(response.getOdataNextLink())) {
                 break;
             }
-            response = request.apply(response.getOdataNextLink());
+            final String nextLink = response.getOdataNextLink();
+            response = nextPage(() -> request.apply(nextLink));
         }
         return list;
     }
@@ -1383,7 +1384,7 @@ public class Microsoft365Client implements Closeable {
             }
             // Request the next page using the nextLink URL
             final String nextLink = response.getOdataNextLink();
-            response = switch (scope) {
+            response = nextPage(() -> switch (scope) {
             case SITE -> client.sites()
                     .bySiteId(ownerId)
                     .onenote()
@@ -1403,7 +1404,7 @@ public class Microsoft365Client implements Closeable {
             case USER -> ownerId != null
                     ? client.users().byUserId(ownerId).onenote().sections().byOnenoteSectionId(sectionId).pages().withUrl(nextLink).get()
                     : client.me().onenote().sections().byOnenoteSectionId(sectionId).pages().withUrl(nextLink).get();
-            };
+            });
         }
         return pages;
     }
