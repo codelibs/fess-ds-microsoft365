@@ -135,6 +135,11 @@ shared one row per item and still do. Only the log text differs. **An alert or l
 grepping for `Crawling Access Exception at` will stop matching non-access failures on OneDrive**;
 match `Processing exception at` as well, or drop to matching the shared `at : ` suffix.
 
+## Teams shared channels: members of the teams they are shared with
+
+**Note**: Applies when upgrading from 15.10.x or earlier to 15.11.0 or later. Earlier releases gave no role to the members of
+a team a shared channel is shared with, so they could not find its messages. Re-crawl after the upgrade.
+
 ## Teams and OneNote: all-teams crawl and the Permissions field
 
 Two changes in this release alter what a Teams crawl produces. Both need a re-crawl, and the

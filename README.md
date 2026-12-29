@@ -782,6 +782,10 @@ A failure there is not governed by `permission_failure_policy` at all: it ends t
 that channel, skipping the rest of its messages rather than just the one message (see
 [`ignore_error` scope differs by DataStore](#ignore_error-scope-differs-by-datastore)).
 
+**Shared channels.** The roles of a shared channel come from all of its members
+(`GET /teams/{team-id}/channels/{channel-id}/allMembers`), including those of the teams it is shared with and
+members from other tenants. Other channels use the channel's member list.
+
 `permission_failure_policy` controls what happens when the permissions call fails for the
 DataStores and paths it covers - OneDriveDataStore and SharePointDocLibDataStore - and takes one of
 two values:

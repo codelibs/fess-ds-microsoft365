@@ -58,6 +58,7 @@ import org.codelibs.fess.util.ComponentUtil;
 import com.microsoft.graph.models.AadUserConversationMember;
 import com.microsoft.graph.models.BodyType;
 import com.microsoft.graph.models.Channel;
+import com.microsoft.graph.models.ChannelMembershipType;
 import com.microsoft.graph.models.ChatMessage;
 import com.microsoft.graph.models.ChatMessageFromIdentitySet;
 import com.microsoft.graph.models.ConversationMember;
@@ -636,7 +637,7 @@ public class TeamsDataStore extends Microsoft365DataStore {
         if (cached != null) {
             return cached;
         }
-        final List<String> resolved = getGroupRoles(client, group.getId(), channel.getId());
+        final List<String> resolved = getGroupRoles(client, group.getId(), channel);
         holder.set(resolved);
         return resolved;
     }
@@ -962,12 +963,17 @@ public class TeamsDataStore extends Microsoft365DataStore {
      *
      * @param client The Microsoft365Client for API communication.
      * @param teamId The team ID.
-     * @param channelId The channel ID.
+     * @param channel The channel.
      * @return A list of group role permissions.
      */
-    protected List<String> getGroupRoles(final Microsoft365Client client, final String teamId, final String channelId) {
+    protected List<String> getGroupRoles(final Microsoft365Client client, final String teamId, final Channel channel) {
         final List<String> permissions = new ArrayList<>();
-        client.getChannelMembers(Collections.emptyList(), m -> getGroupRoles(client, permissions, m), teamId, channelId);
+        final Consumer<ConversationMember> consumer = m -> getGroupRoles(client, permissions, m);
+        if (channel.getMembershipType() == ChannelMembershipType.Shared) {
+            client.getChannelAllMembers(consumer, teamId, channel.getId());
+        } else {
+            client.getChannelMembers(Collections.emptyList(), consumer, teamId, channel.getId());
+        }
         return permissions;
     }
 
@@ -1031,7 +1037,8 @@ public class TeamsDataStore extends Microsoft365DataStore {
                     permissions.add(systemHelper.getSearchRoleByGroup(email));
                 } else {
                     idList.stream().forEach(i -> {
-                        final UserType userType = client.getUserType(i);
+                        // a member with a user ID is a user, even one of another tenant which a lookup does not find
+                        final UserType userType = StringUtil.isBlank(id) ? client.getUserType(i) : UserType.USER;
                         switch (userType) {
                         case USER:
                             permissions.add(systemHelper.getSearchRoleByUser(email));
@@ -1051,19 +1058,7 @@ public class TeamsDataStore extends Microsoft365DataStore {
                     });
                 }
             } else if (StringUtil.isNotBlank(id)) {
-                final UserType userType = client.getUserType(id);
-                switch (userType) {
-                case USER:
-                    permissions.add(systemHelper.getSearchRoleByUser(id));
-                    break;
-                case GROUP:
-                    permissions.add(systemHelper.getSearchRoleByGroup(id));
-                    break;
-                default:
-                    permissions.add(systemHelper.getSearchRoleByUser(id));
-                    permissions.add(systemHelper.getSearchRoleByGroup(id));
-                    break;
-                }
+                permissions.add(systemHelper.getSearchRoleByUser(id));
             } else if (logger.isDebugEnabled()) {
                 logger.debug("No identity for permission.");
             }
