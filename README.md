@@ -932,6 +932,10 @@ reply is always at or after its root, so an `end_date` that excludes a root corr
 replies; only `start_date` can drop an in-range reply, and only from a conversation whose opening
 message you asked not to index.
 
+**Chat history visibility.** A chat is indexed as one document, so a member gets a role on it only when the
+history shared with them (`visibleHistoryStartDateTime`) reaches back to its first message, system events
+aside. A member who was added with only part of the history cannot find the chat.
+
 **`chat_id` is judged across the whole conversation.** A chat is consolidated into a single
 document, so the range is evaluated once for the chat rather than per message, and the decision is
 all-or-nothing: the entire conversation is indexed or none of it is, never a subset. The test is
