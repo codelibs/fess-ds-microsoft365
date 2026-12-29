@@ -21,6 +21,13 @@ style attributes included. Re-crawl to replace it with the text.
 nothing and `article` also took site home pages. Home pages are now `page`, in both `page_type_filter` and
 `page.type`.
 
+## SharePoint pages: unpublished pages are no longer indexed
+
+**Note**: Applies when upgrading from 15.10.x or earlier to 15.11.0 or later. Earlier releases indexed draft and checked
+out pages, including text their readers could not see. The documents that earlier crawls indexed for them stay until they
+expire. To remove them with the first crawl after the upgrade, set `keep_expires_docs=false` in the parameters. A
+published page with unpublished changes leaves the index in the same way until the changes are published.
+
 ## OneDrive: drive-item URL encoding fix
 
 This affects only items whose Graph `webUrl` is a `/_layouts/` viewer URL, which `getUrl()` rewrites
