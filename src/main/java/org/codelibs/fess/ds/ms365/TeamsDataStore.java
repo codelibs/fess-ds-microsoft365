@@ -23,10 +23,12 @@ import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicReference;
@@ -157,6 +159,9 @@ public class TeamsDataStore extends Microsoft365DataStore {
     private static final String PARENT = "parent";
     /** Key for the team object in the script map. */
     private static final String TEAM = "team";
+    /** The body of a system event message. */
+    private static final String SYSTEM_EVENT_BODY = "<systemEventMessage/>";
+
     /** Key for the channel object in the script map. */
     private static final String CHANNEL = "channel";
 
@@ -282,7 +287,7 @@ public class TeamsDataStore extends Microsoft365DataStore {
                     }
 
                     final ChatMessage consolidatedMessage = createChatMessage(messagesSnapshot, client);
-                    final List<String> chatRoles = getGroupRoles(client, chatId);
+                    final List<String> chatRoles = getGroupRoles(client, chatId, messagesSnapshot);
                     final Map<String, Object> chatConfigMap = withoutDateRange(configMap);
                     executorService.execute(() -> {
                         if (logger.isDebugEnabled()) {
@@ -942,13 +947,31 @@ public class TeamsDataStore extends Microsoft365DataStore {
     /**
      * Gets the group roles for members of a specific chat.
      *
+     * <p>A chat is indexed as one document holding every message, so a member gets a role only when the
+     * history shared with them ({@code visibleHistoryStartDateTime}) reaches back to the first of those
+     * messages. System event messages carry no text and are not counted.</p>
+     *
      * @param client The Microsoft365Client for API communication.
      * @param chatId The chat ID.
+     * @param messages The messages of the document.
      * @return A list of group role permissions.
      */
-    protected List<String> getGroupRoles(final Microsoft365Client client, final String chatId) {
+    protected List<String> getGroupRoles(final Microsoft365Client client, final String chatId, final List<ChatMessage> messages) {
+        final OffsetDateTime firstDate = messages.stream()
+                .filter(m -> m.getBody() == null || !SYSTEM_EVENT_BODY.equals(m.getBody().getContent()))
+                .map(ChatMessage::getCreatedDateTime)
+                .filter(Objects::nonNull)
+                .min(Comparator.naturalOrder())
+                .orElse(null);
         final List<String> permissions = new ArrayList<>();
-        client.getChatMembers(Collections.emptyList(), m -> getGroupRoles(client, permissions, m), chatId);
+        client.getChatMembers(Collections.emptyList(), m -> {
+            final OffsetDateTime historyStart = m.getVisibleHistoryStartDateTime();
+            if (historyStart == null || firstDate != null && !historyStart.isAfter(firstDate)) {
+                getGroupRoles(client, permissions, m);
+            } else if (logger.isDebugEnabled()) {
+                logger.debug("No role for a member of chat {} who sees the history only since {}: {}", chatId, historyStart, m.getId());
+            }
+        }, chatId);
         return permissions;
     }
 
@@ -1029,7 +1052,7 @@ public class TeamsDataStore extends Microsoft365DataStore {
      */
     protected boolean isSystemEvent(final Map<String, Object> configMap, final ChatMessage message) {
         if ((Boolean) configMap.get(IGNORE_SYSTEM_EVENTS) && message.getBody() != null
-                && "<systemEventMessage/>".equals(message.getBody().getContent())) {
+                && SYSTEM_EVENT_BODY.equals(message.getBody().getContent())) {
             return true;
         }
         return false;

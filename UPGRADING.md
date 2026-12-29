@@ -192,6 +192,12 @@ second needs a review before that re-crawl.
   the roles Teams computes never reach the document, and the data config's Permissions field
   already reached it directly through the default data map. Nothing changes there.
 
+## Teams chats: members without the whole history lose access
+
+**Note**: Applies when upgrading from 15.10.0 or earlier to 15.10.1 or later. Earlier releases gave every current chat member
+a role on the chat document, including members who were added without the earlier history. Re-crawl after the upgrade to
+remove those roles.
+
 ## SharePoint pages: standard web-part text
 
 Standard web parts (everything except plain text web parts - Quick Links, Hero, Events, News,
