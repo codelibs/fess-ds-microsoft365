@@ -232,12 +232,6 @@
 			<scope>provided</scope>
 		</dependency>
 		<dependency>
-			<groupId>org.opensearch</groupId>
-			<artifactId>opensearch</artifactId>
-			<version>${opensearch.version}</version>
-			<scope>provided</scope>
-		</dependency>
-		<dependency>
 			<!-- azure-core needs org.reactivestreams.Publisher as soon as it creates a ClientLogger,
 			     which every azure-identity credential builder does in its static initializer. The
 			     shade already includes reactive-streams, but it takes compile and runtime artifacts
