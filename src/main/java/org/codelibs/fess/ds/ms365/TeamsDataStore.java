@@ -1014,7 +1014,8 @@ public class TeamsDataStore extends Microsoft365DataStore {
                     permissions.add(systemHelper.getSearchRoleByGroup(email));
                 } else {
                     idList.stream().forEach(i -> {
-                        final UserType userType = client.getUserType(i);
+                        // a member with a user ID is a user, even one of another tenant which a lookup does not find
+                        final UserType userType = StringUtil.isBlank(id) ? client.getUserType(i) : UserType.USER;
                         switch (userType) {
                         case USER:
                             permissions.add(systemHelper.getSearchRoleByUser(email));
@@ -1034,19 +1035,7 @@ public class TeamsDataStore extends Microsoft365DataStore {
                     });
                 }
             } else if (StringUtil.isNotBlank(id)) {
-                final UserType userType = client.getUserType(id);
-                switch (userType) {
-                case USER:
-                    permissions.add(systemHelper.getSearchRoleByUser(id));
-                    break;
-                case GROUP:
-                    permissions.add(systemHelper.getSearchRoleByGroup(id));
-                    break;
-                default:
-                    permissions.add(systemHelper.getSearchRoleByUser(id));
-                    permissions.add(systemHelper.getSearchRoleByGroup(id));
-                    break;
-                }
+                permissions.add(systemHelper.getSearchRoleByUser(id));
             } else if (logger.isDebugEnabled()) {
                 logger.debug("No identity for permission.");
             }

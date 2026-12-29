@@ -894,7 +894,8 @@ public class TeamsDataStoreTest extends UnitDsTestCase {
     /**
      * The members of a team a channel is shared with are listed by {@code allMembers} only, and Graph
      * reports the {@code shared} membership type only when the request asks for unknown enum members.
-     * A member from another tenant can have no email address.
+     * A member from another tenant can have no email address, and it has no user object in the crawled
+     * tenant: looking it up returns 404. It is still a user and gets user roles.
      */
     @Test
     public void test_resolveChannelRoles_sharedChannelUsesAllMembers() throws Exception {
@@ -906,7 +907,11 @@ public class TeamsDataStoreTest extends UnitDsTestCase {
                 final String path = "shared".equals(membershipType) ? "/allMembers" : "/members";
                 mock.enqueueJson("{\"@odata.nextLink\":\"" + mock.url("/next") + "\",\"value\":[]}");
                 mock.enqueueJson("{\"value\":[{\"@odata.type\":\"#microsoft.graph.aadUserConversationMember\","
-                        + "\"userId\":\"other-tenant-user\",\"tenantId\":\"other-tenant\"}]}");
+                        + "\"userId\":\"other-tenant-user\",\"tenantId\":\"other-tenant\"},"
+                        + "{\"@odata.type\":\"#microsoft.graph.aadUserConversationMember\","
+                        + "\"userId\":\"other-tenant-alice\",\"email\":\"alice@partner.example\"}]}");
+                mock.enqueueStatus(404, null);
+                mock.enqueueStatus(404, null);
 
                 final Group group = new Group();
                 group.setId("team-1");
@@ -916,7 +921,9 @@ public class TeamsDataStoreTest extends UnitDsTestCase {
 
                 assertEquals("include-unknown-enum-members", mock.takeHeader("Prefer"));
                 assertEquals("/teams/team-1/channels/channel-1" + path, mock.takePath());
-                assertEquals(List.of(systemHelper.getSearchRoleByUser("other-tenant-user")), roles);
+                assertEquals(List.of(systemHelper.getSearchRoleByUser("other-tenant-user"),
+                        systemHelper.getSearchRoleByUser("alice@partner.example"), systemHelper.getSearchRoleByUser("other-tenant-alice")),
+                        roles);
             }
         }
     }
@@ -925,11 +932,6 @@ public class TeamsDataStoreTest extends UnitDsTestCase {
         MockGraphClient(final DataStoreParams params, final GraphMockServer mock) {
             super(params);
             client = mock.newGraphClient();
-        }
-
-        @Override
-        public UserType getUserType(final String id) {
-            return UserType.USER;
         }
     }
 
