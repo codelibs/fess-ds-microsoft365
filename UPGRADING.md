@@ -1,6 +1,6 @@
 # Upgrading
 
-Notes for moving an existing installation to a newer release: what to re-crawl or re-check after the upgrade. Every section below applies when upgrading from 15.8.x or earlier to 15.9.0 or later; the current behaviour is described in [README.md](README.md).
+Notes for moving an existing installation to a newer release: what to re-crawl or re-check after the upgrade. Unless a section names other versions, it applies when upgrading from 15.8.x or earlier to 15.9.0 or later; the current behaviour is described in [README.md](README.md).
 
 ## SharePoint list items: Links titles, column-only content and rich text
 
@@ -184,6 +184,12 @@ second needs a review before that re-crawl.
   It is inert for one configuration: if you removed the `role=message.roles` line from the script,
   the roles Teams computes never reach the document, and the data config's Permissions field
   already reached it directly through the default data map. Nothing changes there.
+
+## Teams chats: members without the whole history lose access
+
+**Note**: Applies when upgrading from 15.10.0 or earlier to 15.10.1 or later. Earlier releases gave every current chat member
+a role on the chat document, including members who were added without the earlier history. Re-crawl after the upgrade to
+remove those roles.
 
 ## SharePoint pages: standard web-part text
 
