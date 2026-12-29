@@ -56,6 +56,7 @@ import com.microsoft.graph.models.HorizontalSectionColumn;
 import com.microsoft.graph.models.MetaDataKeyStringPair;
 import com.microsoft.graph.models.PageLayoutType;
 import com.microsoft.graph.models.PagePromotionType;
+import com.microsoft.graph.models.PublicationFacet;
 import com.microsoft.graph.models.ServerProcessedContent;
 import com.microsoft.graph.models.Site;
 import com.microsoft.graph.models.SitePage;
@@ -1011,6 +1012,43 @@ public class SharePointPageDataStoreTest extends UnitDsTestCase {
         assertEquals(1, callback.getCount());
         assertEquals(pageWebUrl("page-1"), callback.getLastDataMap().get("url"));
         assertTrue(failureUrlService.getStoredFailures().isEmpty());
+    }
+
+    /**
+     * Graph returns the latest version of a page to an application, so a page which is checked out - a
+     * draft never published, or a published page being edited - must not be indexed.
+     */
+    @Test
+    public void test_isTargetPage_publishingState() {
+        final DataStoreParams paramMap = new DataStoreParams();
+
+        assertTrue(dataStore.isTargetPage(paramMap, createSitePage("1", "No state"), null, null));
+        assertTrue(dataStore.isTargetPage(paramMap, withLevel(createSitePage("2", "Published"), "published"), null, null));
+        assertTrue(dataStore.isTargetPage(paramMap, withLevel(createSitePage("3", "No level"), null), null, null));
+        assertFalse(dataStore.isTargetPage(paramMap, withLevel(createSitePage("4", "Draft"), "checkout"), null, null));
+    }
+
+    /** The page can be checked out between the listing and the content request. */
+    @Test
+    public void test_storeData_pageCheckedOutAfterListingIsNotIndexed() {
+        final CapturingFailureUrlService failureUrlService = CapturingFailureUrlService.empty();
+        final Microsoft365Client client = pagesClient("page-1", "page-2");
+        when(client.getPageWithContent("site-1", "page-1")).thenReturn(withLevel(createSitePage("page-1", "Page 1"), "checkout"));
+        when(client.getPageWithContent("site-1", "page-2")).thenReturn(withLevel(createSitePage("page-2", "Page 2"), "published"));
+        final TestCallback callback = new TestCallback();
+
+        crawlSite(client, "false", callback);
+
+        assertEquals(1, callback.getCount());
+        assertEquals(pageWebUrl("page-2"), callback.getLastDataMap().get("url"));
+        assertTrue(failureUrlService.getStoredFailures().isEmpty());
+    }
+
+    private static SitePage withLevel(final SitePage page, final String level) {
+        final PublicationFacet publishingState = new PublicationFacet();
+        publishingState.setLevel(level);
+        page.setPublishingState(publishingState);
+        return page;
     }
 
     private static String pageWebUrl(final String pageId) {
