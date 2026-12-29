@@ -531,9 +531,9 @@ next successful crawl deletes it.
 
 **Failed content retrieval**: When the content of a page cannot be retrieved, the page is not indexed and its
 URL is recorded in the failure URL list. The other pages are indexed, and then the crawl ends in failure, so
-that Fess does not delete old documents and the document from an earlier crawl stays. While a page keeps
-failing, documents of pages removed from SharePoint are not deleted either; an `exclude_pattern` matching the
-failing page's URL takes it out of the crawl, and the next successful crawl then deletes its old document.
+that Fess does not delete old documents and the document from an earlier crawl stays until it expires. While a
+page keeps failing, documents of pages removed from SharePoint are not deleted by the crawl either; an `exclude_pattern` matching the
+failing page's URL takes it out of the crawl, and its old document is then removed like that of a deleted page.
 
 **Page Types**: The plugin classifies each page from the `promotionKind` and `pageLayout` properties Microsoft Graph returns for it:
 - `news`: a news post (`promotionKind` is `newsPost`)
@@ -678,10 +678,13 @@ is never silently crawled.
 
 #### Listings which cannot be read
 
-Fess deletes the documents which a successful crawl did not see, so a crawl which could not read a listing
-(sites, sub-sites, drives, folders, lists, list items, pages, notebooks, teams, channels, messages) records the
-listing in the failure URL list, processes everything else and then ends in failure, also with
-`ignore_error=true`. Keeping the old documents of a failed crawl needs Fess 15.11 or later.
+Fess deletes the documents which a successful crawl did not see. A document with an expiry date, which Fess sets
+by default, is deleted this way only with `keep_expires_docs=false` (the default of `OutlookDataStore`); otherwise
+it stays until it expires. A document whose expiry date has passed is deleted also while crawls keep failing
+(3 days after it was last indexed, by default). A crawl which could not read a listing (sites, sub-sites, drives, folders, lists, list
+items, pages, notebooks, teams, channels, messages) records the listing in the failure URL list, processes
+everything else and then ends in failure, also with `ignore_error=true`. Keeping the old documents of a failed
+crawl needs Fess 15.11 or later.
 
 A single container - one drive or folder, site, list, team, channel or notebook owner - answered with 403, 404
 or 423 on the first page of its listing is left out instead, and the crawl can succeed. The listing of all users,
@@ -692,7 +695,7 @@ sites, groups or teams, a container the data config names (`drive_id`, `site_id`
 resolved with 400 is also left out, with a failure URL: a user without a SharePoint plan is answered this way.
 
 A container which keeps failing with another status, for example 5xx, therefore also blocks the removal of
-stale documents for that data config until the container can be read again or is excluded from the crawl.
+stale documents by the crawl for that data config until the container can be read again or is excluded from the crawl.
 `exclude_site_id` of `SharePointPageDataStore` and `SharePointDocLibDataStore` leaves out a site's pages or
 libraries, but not the listing of its sub-sites; setting `site_id` avoids listing all sites and sub-sites.
 
@@ -1073,8 +1076,8 @@ example a link to a file shared with fewer people. If that matters in your tenan
 When an attached file cannot be downloaded for now - a network error, HTTP 401, 408, 429 or 5xx - the message
 is not indexed and its URL is recorded in the failure URL list. The other messages are indexed, and then the
 crawl ends in failure at either `ignore_error` setting, so that Fess does not delete old documents and the
-document from an earlier crawl stays. While this keeps happening, documents of removed messages are not
-deleted either; `append_attachment=false` stops the downloads. Any other answer, such as 404 for a deleted file
+document from an earlier crawl stays until it expires. While this keeps happening, documents of removed
+messages are not deleted by the crawl either; `append_attachment=false` stops the downloads. Any other answer, such as 404 for a deleted file
 or 403 for a file the application may not read, leaves the message indexed without the text of that file.
 
 ### OneNote-Specific Parameters
@@ -1216,12 +1219,13 @@ plugin issues no `$batch` request anywhere.
   for now - a network error, HTTP 401, 408, 429 or 5xx - the notebook is not indexed and its URL is recorded in
   the failure URL list. The other notebooks are indexed, and then the crawl ends in failure at either
   `ignore_error` setting, so that Fess does not delete old documents and the document from an earlier crawl
-  stays. While a notebook keeps failing, documents of removed notebooks are not deleted either; an
+  stays until it expires. While a notebook keeps failing, documents of removed notebooks are not deleted by the
+  crawl either; an
   `exclude_pattern` matching its name takes it out of the crawl. A page whose content is answered with another
   status, such as 404, is left out of its notebook. A section group, section or page listing
   whose first page is answered with such a status, for example 403 or 404, instead fails the whole notebook: it
   is not indexed and its URL is recorded in the failure URL list, but the crawl can still succeed, so the document
-  from an earlier crawl is then deleted. A failure after the first page of such a listing, whatever its status,
+  from an earlier crawl is then removed like that of a deleted notebook. A failure after the first page of such a listing, whatever its status,
   counts as a failed download
 
 **Content Metadata Fields:**
@@ -1382,10 +1386,10 @@ OneDriveDataStore crawls files as follows.
 **Failed content download**: When the content of a file cannot be downloaded, the file is not indexed and its
 URL is recorded in the failure URL list. If the failure may pass - a network error, HTTP 401, 408, 429 or 5xx -
 the other files are indexed and then the crawl ends in failure, also with `ignore_error=true`, so that Fess does
-not delete old documents and the document from an earlier crawl stays. Any other answer, for example for a file
-flagged as malware, does not fail the crawl, and the old document of that file is deleted with it. While a file
-keeps failing, documents of files removed from Microsoft 365 are not deleted either; an `exclude_pattern` matching the
-failing file's URL takes it out of the crawl, and the next successful crawl then deletes its old document.
+not delete old documents and the document from an earlier crawl stays until it expires. Any other answer, for example for a file
+flagged as malware, does not fail the crawl, and the old document of that file is removed like that of a deleted file. While a file
+keeps failing, documents of files removed from Microsoft 365 are not deleted by the crawl either; an `exclude_pattern` matching the
+failing file's URL takes it out of the crawl, and its old document is then removed like that of a deleted file.
 
 **Content Metadata Extraction:**
 Scripts receive more than 30 `file.*` metadata fields per file:
@@ -1702,7 +1706,7 @@ documents, each with its own readers.
   and deletions show up at the next run. To have a date limit, request it in Issues.
 - A crawl in which a mailbox or a message fails ends with an error, records a failure URL and deletes no
   old documents. While something keeps failing, deleted mail, removed mailboxes and **removed readers stay
-  searchable** until one crawl succeeds: fix the entry or remove it.
+  searchable** until one crawl succeeds or their documents expire: fix the entry or remove it.
 - Readers are those of the last successful crawl. A user principal name which is later given to another
   person matches the old documents until then.
 - A message which is moved or deleted while its mailbox is being listed can make another one be missed
