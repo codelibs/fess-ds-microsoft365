@@ -1,6 +1,6 @@
 # Upgrading
 
-Notes for moving an existing installation to a newer release: what to re-crawl or re-check after the upgrade. Every section below applies when upgrading from 15.8.x or earlier to 15.9.0 or later; the current behaviour is described in [README.md](README.md).
+Notes for moving an existing installation to a newer release: what to re-crawl or re-check after the upgrade. Unless a section names other versions, it applies when upgrading from 15.8.x or earlier to 15.9.0 or later; the current behaviour is described in [README.md](README.md).
 
 ## SharePoint list items: Links titles, column-only content and rich text
 
@@ -127,6 +127,11 @@ config (the error name is written onto whatever row that finds), so the two arms
 shared one row per item and still do. Only the log text differs. **An alert or log filter
 grepping for `Crawling Access Exception at` will stop matching non-access failures on OneDrive**;
 match `Processing exception at` as well, or drop to matching the shared `at : ` suffix.
+
+## Teams shared channels: members of the teams they are shared with
+
+**Note**: Applies when upgrading from 15.10.x or earlier to 15.11.0 or later. Earlier releases gave no role to the members of
+a team a shared channel is shared with, so they could not find its messages. Re-crawl after the upgrade.
 
 ## Teams and OneNote: all-teams crawl and the Permissions field
 

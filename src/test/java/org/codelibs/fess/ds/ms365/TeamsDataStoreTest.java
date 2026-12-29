@@ -39,6 +39,7 @@ import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
@@ -49,6 +50,7 @@ import org.apache.logging.log4j.core.LogEvent;
 import org.apache.logging.log4j.core.appender.AbstractAppender;
 import org.apache.logging.log4j.core.config.Property;
 import org.codelibs.fess.ds.callback.IndexUpdateCallback;
+import org.codelibs.fess.ds.ms365.client.GraphMockServer;
 import org.codelibs.fess.ds.ms365.client.Microsoft365Client;
 import org.codelibs.fess.entity.DataStoreParams;
 import org.codelibs.fess.exception.DataStoreException;
@@ -886,6 +888,48 @@ public class TeamsDataStoreTest extends UnitDsTestCase {
 
             assertEquals("a channel with no messages must issue no members request, but issued " + client.getChannelMembersCallCount(), 0,
                     client.getChannelMembersCallCount());
+        }
+    }
+
+    /**
+     * The members of a team a channel is shared with are listed by {@code allMembers} only, and Graph
+     * reports the {@code shared} membership type only when the request asks for unknown enum members.
+     * A member from another tenant can have no email address.
+     */
+    @Test
+    public void test_resolveChannelRoles_sharedChannelUsesAllMembers() throws Exception {
+        registerPermissionHelper();
+        final SystemHelper systemHelper = ComponentUtil.getSystemHelper();
+        for (final String membershipType : List.of("standard", "private", "shared")) {
+            try (GraphMockServer mock = new GraphMockServer(); MockGraphClient client = new MockGraphClient(dummyParams(), mock)) {
+                mock.enqueueJson("{\"value\":[{\"id\":\"channel-1\",\"membershipType\":\"" + membershipType + "\"}]}");
+                final String path = "shared".equals(membershipType) ? "/allMembers" : "/members";
+                mock.enqueueJson("{\"@odata.nextLink\":\"" + mock.url("/next") + "\",\"value\":[]}");
+                mock.enqueueJson("{\"value\":[{\"@odata.type\":\"#microsoft.graph.aadUserConversationMember\","
+                        + "\"userId\":\"other-tenant-user\",\"tenantId\":\"other-tenant\"}]}");
+
+                final Group group = new Group();
+                group.setId("team-1");
+                final List<Channel> channels = new ArrayList<>();
+                client.getChannels(Collections.emptyList(), channels::add, group.getId());
+                final List<String> roles = dataStore.resolveChannelRoles(new AtomicReference<>(), client, group, channels.get(0));
+
+                assertEquals("include-unknown-enum-members", mock.takeHeader("Prefer"));
+                assertEquals("/teams/team-1/channels/channel-1" + path, mock.takePath());
+                assertEquals(List.of(systemHelper.getSearchRoleByUser("other-tenant-user")), roles);
+            }
+        }
+    }
+
+    private static final class MockGraphClient extends Microsoft365Client {
+        MockGraphClient(final DataStoreParams params, final GraphMockServer mock) {
+            super(params);
+            client = mock.newGraphClient();
+        }
+
+        @Override
+        public UserType getUserType(final String id) {
+            return UserType.USER;
         }
     }
 

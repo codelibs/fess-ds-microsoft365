@@ -2045,6 +2045,7 @@ public class Microsoft365Client implements Closeable {
         ChannelCollectionResponse response = client.teams().byTeamId(teamId).channels().get(requestConfiguration -> {
             // Note: $select is not supported by the channels API.
             //       All channel properties are returned by default.
+            addUnknownEnumPreference(requestConfiguration.headers);
         });
 
         // Handle pagination with odata.nextLink
@@ -2062,8 +2063,17 @@ public class Microsoft365Client implements Closeable {
             }
             // Request the next page using the nextLink URL
             final String nextLink = response.getOdataNextLink();
-            response = nextPage(() -> client.teams().byTeamId(teamId).channels().withUrl(nextLink).get());
+            response = nextPage(() -> client.teams()
+                    .byTeamId(teamId)
+                    .channels()
+                    .withUrl(nextLink)
+                    .get(requestConfiguration -> addUnknownEnumPreference(requestConfiguration.headers)));
         }
+    }
+
+    /** Without it Graph reports the membership type of a shared channel as {@code unknownFutureValue}. */
+    private static void addUnknownEnumPreference(final RequestHeaders headers) {
+        headers.add("Prefer", "include-unknown-enum-members");
     }
 
     /**
@@ -2176,6 +2186,25 @@ public class Microsoft365Client implements Closeable {
         paginate(response, ConversationMemberCollectionResponse::getValue,
                 nextLink -> nextPage(
                         () -> client.teams().byTeamId(teamId).channels().byChannelId(channelId).members().withUrl(nextLink).get()),
+                consumer::accept);
+    }
+
+    /**
+     * Retrieves all members of a channel. For a shared channel this includes the members of the teams it
+     * is shared with, which {@link #getChannelMembers} does not return.
+     *
+     * @param consumer A consumer to process each ConversationMember object.
+     * @param teamId The ID of the Team.
+     * @param channelId The ID of the channel.
+     */
+    public void getChannelAllMembers(final Consumer<ConversationMember> consumer, final String teamId, final String channelId) {
+        final ConversationMemberCollectionResponse response =
+                client.teams().byTeamId(teamId).channels().byChannelId(channelId).allMembers().get();
+
+        // Handle pagination with odata.nextLink
+        paginate(response, ConversationMemberCollectionResponse::getValue,
+                nextLink -> nextPage(
+                        () -> client.teams().byTeamId(teamId).channels().byChannelId(channelId).allMembers().withUrl(nextLink).get()),
                 consumer::accept);
     }
 
