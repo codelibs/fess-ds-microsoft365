@@ -518,6 +518,12 @@ role=page.roles
   the page: news posts are crawled as pages of their own, and events are list items
   (SharePointListDataStore)
 
+**Unpublished pages**: Only a page whose `publishingState.level` is `published`, or for which Graph reports no
+level, is indexed. A checked out page - a draft, or a published page with unpublished changes - is skipped,
+because Graph returns its latest version and offers no way to read the published one. A document indexed for
+such a page by an earlier crawl stays until it expires. With `keep_expires_docs=false` in the parameters, the
+next successful crawl deletes it.
+
 **Page Types**: The plugin classifies each page from the `promotionKind` and `pageLayout` properties Microsoft Graph returns for it:
 - `news`: a news post (`promotionKind` is `newsPost`)
 - `article`: any other page with the article layout (`pageLayout` is `article`)

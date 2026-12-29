@@ -1,6 +1,6 @@
 # Upgrading
 
-Notes for moving an existing installation to a newer release: what to re-crawl or re-check after the upgrade. Every section below applies when upgrading from 15.8.x or earlier to 15.9.0 or later; the current behaviour is described in [README.md](README.md).
+Notes for moving an existing installation to a newer release: what to re-crawl or re-check after the upgrade. Unless a section names other versions, it applies when upgrading from 15.8.x or earlier to 15.9.0 or later; the current behaviour is described in [README.md](README.md).
 
 ## SharePoint list items: Links titles, column-only content and rich text
 
@@ -20,6 +20,13 @@ style attributes included. Re-crawl to replace it with the text.
 **Note**: Before this release every page was typed `news` or `article`, so `page_type_filter=page` crawled
 nothing and `article` also took site home pages. Home pages are now `page`, in both `page_type_filter` and
 `page.type`.
+
+## SharePoint pages: unpublished pages are no longer indexed
+
+**Note**: Applies when upgrading from 15.10.0 or earlier to 15.10.1 or later. Earlier releases indexed draft and checked
+out pages, including text their readers could not see. The documents that earlier crawls indexed for them stay until they
+expire. To remove them with the first crawl after the upgrade, set `keep_expires_docs=false` in the parameters. A
+published page with unpublished changes leaves the index in the same way until the changes are published.
 
 ## OneDrive: drive-item URL encoding fix
 

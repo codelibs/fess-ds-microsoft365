@@ -16,6 +16,11 @@
 package org.codelibs.fess.ds.ms365;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInfo;
@@ -28,6 +33,7 @@ import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
 import org.apache.logging.log4j.LogManager;
@@ -48,6 +54,7 @@ import com.microsoft.graph.models.HorizontalSectionColumn;
 import com.microsoft.graph.models.MetaDataKeyStringPair;
 import com.microsoft.graph.models.PageLayoutType;
 import com.microsoft.graph.models.PagePromotionType;
+import com.microsoft.graph.models.PublicationFacet;
 import com.microsoft.graph.models.ServerProcessedContent;
 import com.microsoft.graph.models.Site;
 import com.microsoft.graph.models.SitePage;
@@ -963,6 +970,98 @@ public class SharePointPageDataStoreTest extends UnitDsTestCase {
             assertEquals("the page's ACL must hold default_permissions first, then the data config's own roles",
                     List.of(permissionHelper.encode("{role}admin"), "1config-role"), roles);
         }
+    }
+
+    /**
+     * Graph returns the latest version of a page to an application, so a page which is checked out - a
+     * draft never published, or a published page being edited - must not be indexed.
+     */
+    @Test
+    public void test_isTargetPage_publishingState() {
+        final DataStoreParams paramMap = new DataStoreParams();
+
+        assertTrue(dataStore.isTargetPage(paramMap, createSitePage("1", "No state"), null, null));
+        assertTrue(dataStore.isTargetPage(paramMap, withLevel(createSitePage("2", "Published"), "published"), null, null));
+        assertTrue(dataStore.isTargetPage(paramMap, withLevel(createSitePage("3", "No level"), null), null, null));
+        assertFalse(dataStore.isTargetPage(paramMap, withLevel(createSitePage("4", "Draft"), "checkout"), null, null));
+    }
+
+    /** The page can be checked out between the listing and the content request. */
+    @Test
+    public void test_storeData_pageCheckedOutAfterListingIsNotIndexed() {
+        final CapturingFailureUrlService failureUrlService = CapturingFailureUrlService.empty();
+        final Microsoft365Client client = pagesClient("page-1", "page-2");
+        when(client.getPageWithContent("site-1", "page-1")).thenReturn(withLevel(createSitePage("page-1", "Page 1"), "checkout"));
+        when(client.getPageWithContent("site-1", "page-2")).thenReturn(withLevel(createSitePage("page-2", "Page 2"), "published"));
+        final TestCallback callback = new TestCallback();
+
+        crawlSite(client, "false", callback);
+
+        assertEquals(1, callback.getCount());
+        assertEquals(pageWebUrl("page-2"), callback.getLastDataMap().get("url"));
+        assertTrue(failureUrlService.getStoredFailures().isEmpty());
+    }
+
+    private static SitePage withLevel(final SitePage page, final String level) {
+        final PublicationFacet publishingState = new PublicationFacet();
+        publishingState.setLevel(level);
+        page.setPublishingState(publishingState);
+        return page;
+    }
+
+    private static String pageWebUrl(final String pageId) {
+        return "https://example.sharepoint.com/sites/site-1/SitePages/" + pageId + ".aspx";
+    }
+
+    /** A client for one site, {@code site-1}, that lists the given pages. */
+    private Microsoft365Client pagesClient(final String... pageIds) {
+        final Microsoft365Client client = mock(Microsoft365Client.class);
+        final Site site = new Site();
+        site.setId("site-1");
+        site.setDisplayName("Site");
+        site.setWebUrl("https://example.sharepoint.com/sites/site-1");
+        when(client.getSite("site-1")).thenReturn(site);
+        doAnswer(invocation -> {
+            final Consumer<BaseSitePage> consumer = invocation.getArgument(1);
+            for (final String pageId : pageIds) {
+                final SitePage page = createSitePage(pageId, pageId);
+                page.setWebUrl(pageWebUrl(pageId));
+                consumer.accept(page);
+            }
+            return null;
+        }).when(client).getSitePages(eq("site-1"), any());
+        return client;
+    }
+
+    private void crawlSite(final Microsoft365Client client, final String ignoreError, final TestCallback callback) {
+        final org.codelibs.fess.helper.SystemHelper systemHelper = new org.codelibs.fess.helper.SystemHelper();
+        ComponentUtil.register(systemHelper, "systemHelper");
+        final org.codelibs.fess.helper.CrawlerStatsHelper crawlerStatsHelper = new org.codelibs.fess.helper.CrawlerStatsHelper();
+        crawlerStatsHelper.init();
+        ComponentUtil.register(crawlerStatsHelper, "crawlerStatsHelper");
+        final TestablePermissionHelper permissionHelper = new TestablePermissionHelper();
+        permissionHelper.useSystemHelper(systemHelper);
+        ComponentUtil.register(permissionHelper, "permissionHelper");
+
+        final SharePointPageDataStore testDataStore = new SharePointPageDataStore() {
+            @Override
+            protected Microsoft365Client createClient(final DataStoreParams paramMap) {
+                return client;
+            }
+
+            @Override
+            protected Object convertValue(final String scriptType, final String template, final Map<String, Object> resultMap) {
+                return ((Map<?, ?>) resultMap.get(PAGE)).get(PAGE_URL);
+            }
+        };
+
+        final DataStoreParams paramMap = new DataStoreParams();
+        paramMap.put("site_id", "site-1");
+        paramMap.put("ignore_error", ignoreError);
+        final Map<String, String> scriptMap = new HashMap<>();
+        scriptMap.put("url", "page.url");
+
+        testDataStore.storeData(new DataConfig(), callback, paramMap, scriptMap, new HashMap<>());
     }
 
     @Test

@@ -47,6 +47,7 @@ import com.microsoft.graph.models.HorizontalSectionColumn;
 import com.microsoft.graph.models.MetaDataKeyStringPair;
 import com.microsoft.graph.models.PageLayoutType;
 import com.microsoft.graph.models.PagePromotionType;
+import com.microsoft.graph.models.PublicationFacet;
 import com.microsoft.graph.models.ServerProcessedContent;
 import com.microsoft.graph.models.Site;
 import com.microsoft.graph.models.SitePage;
@@ -276,6 +277,12 @@ public class SharePointPageDataStore extends Microsoft365DataStore {
 
             // Get page with full content (including canvasLayout)
             final BaseSitePage fullPage = client.getPageWithContent(site.getId(), page.getId());
+
+            // the page can have been checked out since it was listed
+            if (!isPublished(fullPage)) {
+                logger.info("Skipping unpublished page: {}", pageUrl);
+                return;
+            }
 
             // Add site-specific fields
             siteMap.put(PAGE_SITE_NAME, site.getDisplayName());
@@ -710,6 +717,13 @@ public class SharePointPageDataStore extends Microsoft365DataStore {
             return false;
         }
 
+        if (!isPublished(page)) {
+            if (logger.isDebugEnabled()) {
+                logger.debug("Skipping unpublished page: {}", page.getWebUrl());
+            }
+            return false;
+        }
+
         // Check page type filter
         final String pageTypeFilter = paramMap.getAsString(PAGE_TYPE_FILTER);
         if (StringUtil.isNotBlank(pageTypeFilter)) {
@@ -735,6 +749,18 @@ public class SharePointPageDataStore extends Microsoft365DataStore {
         }
 
         return true;
+    }
+
+    /**
+     * Checks if the latest version of a page is published. Graph returns that version, so a checked
+     * out page - a draft, or a published page being edited - holds text its readers cannot see.
+     *
+     * @param page the SharePoint page to check
+     * @return true if the publication level is {@code published} or Graph reports none
+     */
+    protected boolean isPublished(final BaseSitePage page) {
+        final PublicationFacet publishingState = page.getPublishingState();
+        return publishingState == null || publishingState.getLevel() == null || "published".equalsIgnoreCase(publishingState.getLevel());
     }
 
     /**
