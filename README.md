@@ -526,7 +526,8 @@ role=page.roles
 **Unpublished pages**: Only a page whose `publishingState.level` is `published`, or for which Graph reports no
 level, is indexed. A checked out page - a draft, or a published page with unpublished changes - is skipped,
 because Graph returns its latest version and offers no way to read the published one. A document indexed for
-such a page by an earlier crawl is deleted after the next successful crawl.
+such a page by an earlier crawl stays until it expires. With `keep_expires_docs=false` in the parameters, the
+next successful crawl deletes it.
 
 **Failed content retrieval**: When the content of a page cannot be retrieved, the page is not indexed and its
 URL is recorded in the failure URL list. The other pages are indexed, and then the crawl ends in failure, so

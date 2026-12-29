@@ -24,8 +24,9 @@ nothing and `article` also took site home pages. Home pages are now `page`, in b
 ## SharePoint pages: unpublished pages are no longer indexed
 
 **Note**: Applies when upgrading from 15.10.x or earlier to 15.11.0 or later. Earlier releases indexed draft and checked
-out pages, including text their readers could not see. Re-crawl after the upgrade to remove them. A published page with
-unpublished changes also leaves the index until the changes are published.
+out pages, including text their readers could not see. The documents that earlier crawls indexed for them stay until they
+expire. To remove them with the first crawl after the upgrade, set `keep_expires_docs=false` in the parameters. A
+published page with unpublished changes leaves the index in the same way until the changes are published.
 
 ## OneDrive: drive-item URL encoding fix
 
