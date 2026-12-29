@@ -87,7 +87,9 @@
 									<include>io.opentelemetry:opentelemetry-context</include>
 									<include>io.opentelemetry:opentelemetry-common</include>
 									<include>io.netty:netty-buffer</include>
-									<include>io.netty:netty-codec</include>
+									<include>io.netty:netty-codec-base</include>
+									<include>io.netty:netty-codec-classes-quic</include>
+									<include>io.netty:netty-codec-compression</include>
 									<include>io.netty:netty-codec-dns</include>
 									<include>io.netty:netty-codec-http</include>
 									<include>io.netty:netty-codec-http2</include>
