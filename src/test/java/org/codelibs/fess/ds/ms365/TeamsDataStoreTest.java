@@ -60,7 +60,10 @@ import org.codelibs.fess.util.ComponentUtil;
 
 import com.microsoft.graph.models.ChatMessage;
 import com.microsoft.graph.models.ChatMessageAttachment;
+import com.microsoft.graph.models.AadUserConversationMember;
+import com.microsoft.graph.models.BodyType;
 import com.microsoft.graph.models.Channel;
+import com.microsoft.graph.models.ItemBody;
 import com.microsoft.graph.models.ConversationMember;
 import com.microsoft.graph.models.Group;
 
@@ -925,6 +928,85 @@ public class TeamsDataStoreTest extends UnitDsTestCase {
             assertEquals("https://graph.microsoft.com/v1.0/teams/team-1/channels/channel-1/messages",
                     failureUrlService.getStoredFailures().get(0).url());
         }
+    }
+
+    /**
+     * A chat is one document holding every message, so a member whose history starts after the first of
+     * them must not get a role on it.
+     */
+    @Test
+    public void test_processChatMessages_memberWithoutTheWholeHistoryGetsNoRole() throws Exception {
+        registerPermissionHelper();
+        final SystemHelper systemHelper = ComponentUtil.getSystemHelper();
+        final Microsoft365Client client = mock(Microsoft365Client.class);
+        // the system event of the chat's creation carries no text
+        final ChatMessage event = chatTextMessage("2024-01-01T00:00:00Z", "<systemEventMessage/>");
+        final ChatMessage newer = chatTextMessage("2024-03-01T00:00:00Z", "newer");
+        final ChatMessage older = chatTextMessage("2024-02-01T00:00:00Z", "older");
+        doAnswer(invocation -> {
+            final Consumer<ChatMessage> consumer = invocation.getArgument(1);
+            consumer.accept(newer);
+            consumer.accept(older);
+            consumer.accept(event);
+            return null;
+        }).when(client).getChatMessages(any(), any(), eq("chat-1"));
+        doAnswer(invocation -> {
+            final Consumer<ConversationMember> consumer = invocation.getArgument(1);
+            consumer.accept(chatMember("unset", null));
+            consumer.accept(chatMember("everything", "0001-01-01T00:00:00Z"));
+            consumer.accept(chatMember("founder", "2024-01-15T00:00:00Z"));
+            consumer.accept(chatMember("same-time", "2024-02-01T00:00:00Z"));
+            consumer.accept(chatMember("late", "2024-02-02T00:00:00Z"));
+            return null;
+        }).when(client).getChatMembers(any(), any(), eq("chat-1"));
+        when(client.getUserType(any())).thenReturn(Microsoft365Client.UserType.USER);
+
+        final List<String> roles = new ArrayList<>();
+        final TeamsDataStore capturing = new TeamsDataStore() {
+            @Override
+            protected Map<String, Object> processChatMessage(final DataConfig dataConfig, final IndexUpdateCallback callback,
+                    final Map<String, Object> configMap, final DataStoreParams paramMap, final Map<String, String> scriptMap,
+                    final Map<String, Object> defaultDataMap, final List<String> permissions, final ChatMessage message,
+                    final Consumer<Map<String, Object>> resultAppender, final Microsoft365Client client) {
+                roles.addAll(permissions);
+                return null;
+            }
+        };
+        final Map<String, Object> configMap = new HashMap<>();
+        configMap.put("chat_id", "chat-1");
+        configMap.put("ignore_error", Boolean.FALSE);
+
+        final ExecutorService executorService = Executors.newSingleThreadExecutor();
+        capturing.processChatMessages(new DataConfig(), null, new DataStoreParams(), new HashMap<>(), new HashMap<>(), configMap,
+                executorService, client);
+        executorService.shutdown();
+        assertTrue(executorService.awaitTermination(10, TimeUnit.SECONDS));
+
+        assertEquals(List.of("unset", "everything", "founder", "same-time")
+                .stream()
+                .map(systemHelper::getSearchRoleByUser)
+                .collect(Collectors.toList()), roles);
+    }
+
+    private static ChatMessage chatTextMessage(final String isoInstant, final String text) {
+        final ChatMessage message = messageCreatedAt(isoInstant);
+        final ItemBody body = new ItemBody();
+        body.setContentType(BodyType.Html);
+        body.setContent(text);
+        message.setBody(body);
+        message.setAttachments(new ArrayList<>());
+        message.setMentions(new ArrayList<>());
+        message.setReactions(new ArrayList<>());
+        return message;
+    }
+
+    private static AadUserConversationMember chatMember(final String userId, final String visibleHistoryStart) {
+        final AadUserConversationMember member = new AadUserConversationMember();
+        member.setUserId(userId);
+        if (visibleHistoryStart != null) {
+            member.setVisibleHistoryStartDateTime(OffsetDateTime.parse(visibleHistoryStart));
+        }
+        return member;
     }
 
     /**
