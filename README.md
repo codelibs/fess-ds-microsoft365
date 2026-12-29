@@ -1826,7 +1826,7 @@ The project uses Maven Shade Plugin to bundle Microsoft Graph SDK dependencies w
 
 - **Relocated Packages**: `io.netty.*` → `org.codelibs.fess.ds.ms365.netty.*`
 - **Bundled Libraries**: Azure SDK, Microsoft Graph SDK v6, Kiota, OkHttp, Reactor Netty
-- **Provided Dependencies**: Fess framework, OpenSearch, Jakarta APIs
+- **Provided Dependencies**: Fess framework, Jakarta APIs
 
 ## Usage Examples
 
