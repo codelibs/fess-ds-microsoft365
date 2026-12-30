@@ -26,7 +26,13 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 
+import org.apache.logging.log4j.Level;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.LogEvent;
+import org.apache.logging.log4j.core.appender.AbstractAppender;
+import org.apache.logging.log4j.core.config.Property;
 import org.codelibs.fess.ds.ms365.ContentDownloadException;
 import org.codelibs.fess.entity.DataStoreParams;
 import org.junit.jupiter.api.Test;
@@ -36,6 +42,7 @@ import com.microsoft.graph.models.Drive;
 import com.microsoft.graph.models.Group;
 import com.microsoft.graph.models.User;
 import com.microsoft.graph.models.UserCollectionResponse;
+import com.microsoft.kiota.ApiException;
 
 /**
  * Exercises Microsoft365Client against a mock Graph endpoint. These paths --
@@ -110,6 +117,37 @@ public class Microsoft365ClientMockTest {
                     () -> Microsoft365Client.download(() -> client.getDriveContent("drive-1", "item-1")));
             assertThrows(ContentDownloadException.class,
                     () -> Microsoft365Client.download(() -> client.getDriveContent("drive-1", "item-1")));
+        }
+    }
+
+    /**
+     * A single file which cannot be downloaded needs no operator action, so it must not be logged at
+     * ERROR, which Fess sends as a notification. The exception stays in the log.
+     */
+    @Test
+    public void test_getDriveContent_logsAFailedDownloadAtWarn() throws Exception {
+        final List<LogEvent> events = new CopyOnWriteArrayList<>();
+        final AbstractAppender appender = new AbstractAppender("capture", null, null, true, Property.EMPTY_ARRAY) {
+            @Override
+            public void append(final LogEvent event) {
+                events.add(event.toImmutable());
+            }
+        };
+        appender.start();
+        final org.apache.logging.log4j.core.Logger clientLogger =
+                (org.apache.logging.log4j.core.Logger) LogManager.getLogger(Microsoft365Client.class);
+        clientLogger.addAppender(appender);
+        try (GraphMockServer mock = new GraphMockServer(); Microsoft365Client client = new Microsoft365Client(dummyParams())) {
+            mock.enqueueStatus(404, null);
+            client.client = mock.newGraphClient();
+
+            final ApiException thrown = assertThrows(ApiException.class, () -> client.getDriveContent("drive-1", "item-1"));
+
+            assertTrue(events.stream().noneMatch(e -> e.getLevel().isMoreSpecificThan(Level.ERROR)));
+            assertTrue(events.stream().anyMatch(e -> e.getLevel() == Level.WARN && e.getThrown() == thrown));
+        } finally {
+            clientLogger.removeAppender(appender);
+            appender.stop();
         }
     }
 
