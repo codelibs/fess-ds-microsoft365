@@ -651,7 +651,7 @@ public class Microsoft365Client implements Closeable {
             }
             return content;
         } catch (final Exception e) {
-            logger.error("Failed to get drive content - Drive ID: {}, Item ID: {}", driveId, itemId, e);
+            logger.warn("Failed to get drive content - Drive ID: {}, Item ID: {}", driveId, itemId, e);
             throw e;
         }
     }
