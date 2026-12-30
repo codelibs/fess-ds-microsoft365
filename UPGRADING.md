@@ -195,8 +195,8 @@ second needs a review before that re-crawl.
 ## Teams chats: members without the whole history lose access
 
 **Note**: Applies when upgrading from 15.10.0 or earlier to 15.10.1 or later. Earlier releases gave every current chat member
-a role on the chat document, including members who were added without the earlier history. Re-crawl after the upgrade to
-remove those roles.
+a role on the chat document, including members who were added without the earlier history. The roles are removed when the chat is next
+crawled; to apply this immediately after the upgrade, re-crawl.
 
 ## SharePoint pages: standard web-part text
 
