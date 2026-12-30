@@ -23,7 +23,7 @@ nothing and `article` also took site home pages. Home pages are now `page`, in b
 
 ## SharePoint pages: unpublished pages are no longer indexed
 
-**Note**: Applies when upgrading from 15.10.x or earlier to 15.11.0 or later. Earlier releases indexed draft and checked
+**Note**: Applies when upgrading from 15.10.0 or earlier to 15.11.0 or later. Earlier releases indexed draft and checked
 out pages, including text their readers could not see. The documents that earlier crawls indexed for them stay until they
 expire. To remove them with the first crawl after the upgrade, set `keep_expires_docs=false` in the parameters. A
 published page with unpublished changes leaves the index in the same way until the changes are published.
@@ -138,7 +138,8 @@ match `Processing exception at` as well, or drop to matching the shared `at : ` 
 ## Teams shared channels: members of the teams they are shared with
 
 **Note**: Applies when upgrading from 15.10.x or earlier to 15.11.0 or later. Earlier releases gave no role to the members of
-a team a shared channel is shared with, so they could not find its messages. Re-crawl after the upgrade.
+a team a shared channel is shared with, so they could not find its messages. To apply
+this immediately after the upgrade, re-crawl.
 
 ## Teams and OneNote: all-teams crawl and the Permissions field
 
@@ -199,9 +200,9 @@ second needs a review before that re-crawl.
 
 ## Teams chats: members without the whole history lose access
 
-**Note**: Applies when upgrading from 15.10.x or earlier to 15.11.0 or later. Earlier releases gave every current chat member
-a role on the chat document, including members who were added without the earlier history. Re-crawl after the upgrade to
-remove those roles.
+**Note**: Applies when upgrading from 15.10.0 or earlier to 15.11.0 or later. Earlier releases gave every current chat member
+a role on the chat document, including members who were added without the earlier history. The roles are removed when the chat is next
+crawled; to apply this immediately after the upgrade, re-crawl.
 
 ## SharePoint pages: standard web-part text
 
