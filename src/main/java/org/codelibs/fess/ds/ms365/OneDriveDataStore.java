@@ -1256,8 +1256,9 @@ public class OneDriveDataStore extends Microsoft365DataStore {
                 handleListingFailure(dataConfig, listingFailureCount, url, e, e instanceof NextPageException);
             });
         } catch (final Exception e) {
+            // WARN for each drive: a failure which counts fails the crawl, and Fess reports that once at ERROR
             if (required || !isSkippableListingError(e)) {
-                logger.error("Failed to list the root of the drive - Drive: {}", drive.getId(), e);
+                logger.warn("Failed to list the root of the drive - Drive: {}", drive.getId(), e);
             } else {
                 logger.warn("Skipping a drive whose root cannot be listed - Drive: {}", drive.getId(), e);
             }

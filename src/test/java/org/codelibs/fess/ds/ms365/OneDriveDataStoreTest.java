@@ -1598,13 +1598,12 @@ public class OneDriveDataStoreTest extends UnitDsTestCase {
 
     /**
      * The first listing of a drive failing with 500, 401, 403 or 429 (after the client's own
-     * retries) was logged at {@code WARN} and the drive was skipped: no document, no failure URL,
-     * no {@code ERROR}, so a crawl that indexed nothing looked like a clean one. Pins that the
-     * failure is now an {@code ERROR} and a failure-URL row against the drive, and that the crawl
-     * moves on rather than aborting.
+     * retries) is logged at {@code WARN}, recorded as a failure-URL row against the drive and counted,
+     * and the crawl moves on rather than aborting. The count fails the crawl at its end, which Fess
+     * reports at {@code ERROR}, so the drive itself is not logged at that level.
      */
     @Test
-    public void test_getDriveItemsInDrive_rootListingFailureIsAnErrorWithAFailureUrl() {
+    public void test_getDriveItemsInDrive_rootListingFailureIsCountedWithAFailureUrl() {
         for (final int status : new int[] { 500, 401, 403, 429 }) {
             final CapturingFailureUrlService failureUrlService = CapturingFailureUrlService.empty();
             final Microsoft365Client client = mock(Microsoft365Client.class);
@@ -1620,7 +1619,9 @@ public class OneDriveDataStoreTest extends UnitDsTestCase {
             assertEquals("status " + status + ": a configured drive fails the crawl", 1, failures.get());
 
             assertEquals("status " + status + ": nothing can be consumed from a drive that cannot be listed", 0, consumed.size());
-            assertEquals("status " + status + ": exactly one ERROR is expected, got " + messagesOf(events), 1,
+            assertEquals("status " + status + ": exactly one WARN is expected, got " + messagesOf(events), 1,
+                    events.stream().filter(event -> event.getLevel() == Level.WARN).count());
+            assertEquals("status " + status + ": no ERROR is expected, got " + messagesOf(events), 0,
                     events.stream().filter(event -> event.getLevel() == Level.ERROR).count());
             final List<CapturingFailureUrlService.StoredFailure> stored = failureUrlService.getStoredFailures();
             assertEquals("status " + status + ": exactly one failure row is expected", 1, stored.size());
@@ -1628,6 +1629,37 @@ public class OneDriveDataStoreTest extends UnitDsTestCase {
             assertEquals("https://example.com/drive-1", stored.get(0).url());
             assertTrue(stored.get(0).throwable() instanceof StatusApiException);
         }
+    }
+
+    /**
+     * The ERROR of a crawl which could not list a drive comes from Fess, so {@code storeData} must not return normally.
+     */
+    @Test
+    public void test_storeData_rootListingFailureFailsTheCrawl() {
+        registerDriveItemProcessingComponents();
+        CapturingFailureUrlService.empty();
+        final Microsoft365Client client = mock(Microsoft365Client.class);
+        when(client.getDrive("drive-1")).thenReturn(drive("drive-1"));
+        when(client.getDriveItemPage("drive-1", null)).thenThrow(new StatusApiException(500, "listing failed"));
+        final OneDriveDataStore testDataStore = new OneDriveDataStore() {
+            @Override
+            protected Microsoft365Client createClient(final DataStoreParams paramMap) {
+                return client;
+            }
+
+            @Override
+            protected UrlFilter getUrlFilter(final DataStoreParams paramMap) {
+                return null;
+            }
+        };
+        final DataStoreParams paramMap = new DataStoreParams();
+        paramMap.put("shared_documents_drive_crawler", "false");
+        paramMap.put("user_drive_crawler", "false");
+        paramMap.put("group_drive_crawler", "false");
+        paramMap.put("drive_id", "drive-1");
+
+        assertThrows(DataStoreException.class,
+                () -> testDataStore.storeData(new DataConfig(), null, paramMap, new HashMap<>(), new HashMap<>()));
     }
 
     /**
